@@ -3,27 +3,27 @@
 #include "BinaryData.h"
 
 enum { MODE, ATT, DEC, SUS, REL, CUT, DRV, PUN, PTIME, GLIDE, DET, VIB, REV, VOL,
-       SH1, WP1, SH2, WP2, OSC2, SEMI, FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK, N };
+       SH1, WP1, SH2, WP2, OSC2, SEMI, FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK, CLIP, N };
 static const char* ids[N] = {"mode","attack","decay","sustain","release","cutoff","drive","punch","punchtime","glide","detune","vibrato","reverb","gain",
- "shape1","warp1","shape2","warp2","osc2","semi2","fold","crush","ring","wobble","wobrate","gate","echo","drunk"};
+ "shape1","warp1","shape2","warp2","osc2","semi2","fold","crush","ring","wobble","wobrate","gate","echo","drunk","clip"};
 static const char* names[N] = {"Mode","Attack","Decay","Sustain","Release","Cutoff","Drive","Punch","Punch Time","Glide","Detune","Vibrato","Reverb","Volume",
- "Shape 1","Warp 1","Shape 2","Warp 2","Osc 2","Semi 2","Fold","Crush","Alien Ring","Wobble","Wob Speed","Stutter","Echo","Drunk"};
+ "Shape 1","Warp 1","Shape 2","Warp 2","Osc 2","Semi 2","Fold","Crush","Alien Ring","Wobble","Wob Speed","Stutter","Echo","Drunk","Clip"};
 static const float lo[N] = {0,.001f,.05f,0,.01f,80,0,0,.005f,0,0,0,0,0,      0,0,0,0,0,-24,0,0,0,0,.2f,0,0,0};
-static const float hi[N] = {1,2,6,1,4,18000,1,36,.3f,.5f,30,1,1,1,           3,1,3,1,1,24,1,1,1,1,20,1,1,1};
+static const float hi[N] = {1,2,6,1,4,18000,1,36,.3f,.5f,30,1,1,1,           3,1,3,1,1,24,1,1,1,1,20,1,1,1,1};
 
 struct Preset { const char* name; float v[N]; };
 static const Preset presets[] = {
-//                 mo att   dec  su  rel  cut   drv pun pt   gl   det vi  rev vol  s1  w1  s2  w2 o2 semi fold crsh ring wob rate gate echo drunk
- {"808 Fat",      {0,.002f,2.5f,0,  .25f,3000, .45f,18,.04f,.08f,0, 0,  0,  .8f,  0,  0,  0,  0, 0, 0,  0,  0,  0,  0,  4,  0,  0,  0}},
- {"Soft Lead",    {1,.03f, .8f, .7f,.4f, 3500, .05f,0, .02f,.05f,9, .2f,.3f,.6f,  2,  0,  0,  0, 1, 0,  0,  0,  0,  0,  4,  0,  .1f,0}},
- {"Meat Grinder", {0,.001f,2,   .4f,.2f, 7000, .8f, 28,.05f,.06f,0, 0,  0,  .55f, 0, .6f, 3, .3f,1,-12,.8f,.3f,0,  0,  4,  0,  0,  0}},
- {"Alien Frog",   {1,.001f,.4f, .3f,.2f, 2500, .3f, 24,.12f,.1f, 5, 0,  .2f,.6f,  1, .9f, 3, .7f,1, 7,  .2f,0,  .7f,.8f,11, 0,  .3f,0}},
- {"Drunk Angel",  {1,.6f,  2,   .8f,2.5f,4000, 0,   0, .02f,.25f,22,.6f,.8f,.55f, 1, .2f, 0,  0, 1, 12, .15f,0, 0,  0,  4,  0,  .5f,.8f}},
- {"Game Boy Died",{1,.001f,.6f, .5f,.3f, 12000,0,   36,.25f,0,   0, .3f,.1f,.45f, 3, .7f, 3,  0, 1, 19, 0, .85f,0,  0,  4,  .7f,.4f,.3f}},
- {"UFO Parking",  {1,.3f,  3,   .9f,1.5f,6000, 0,   12,.3f, .4f, 12,1,  .7f,.5f,  0, .5f, 0, .8f,1, 17, .4f,0,  .5f,.3f,.6f,0,  .6f,.4f}},
- {"Wub Monster",  {0,.01f, 4,   .9f,.2f, 4000, .5f, 0, .02f,.1f, 0, 0,  .1f,.6f,  2, .4f, 3,  0, 1,-12,.35f,0, 0,  1,  4.7f,0, 0,  0}},
- {"Broken Radio", {1,.01f, 1,   .6f,.3f, 1800, .9f, 0, .02f,0,   30,.2f,.2f,.5f,  3, .8f, 2, .5f,1, 1,  .5f,.6f,.3f,0,  7,  1,  .3f,.6f}},
- {"Crystal Teeth",{1,.001f,1.2f,0,  1.2f,16000,0,   5, .01f,0,   7, 0,  .6f,.55f, 0, .8f, 1, .4f,1, 19, .6f,0,  .45f,0, 4,  0,  .7f,.1f}},
+//  mode att  dec sus rel cut drv pun pt gl det vib rev vol s1 w1 s2 w2 o2 semi fold crush ring wob rate gate echo drunk clip
+ {"JERK 808 Clip",   {0,.001f,1.2f,.3f,.12f,5000,.6f,24,.03f,.04f,0,0,0,.7f, 0,0,0,0,0,0, 0,0,0,0,4,0,0,0,.5f}},
+ {"BLOWN 808",       {0,.001f,2.5f,.4f,.2f,9000,1,28,.04f,.07f,0,0,0,.55f, 1,.3f,3,0,1,-12, .25f,.15f,0,0,4,0,0,0,.85f}},
+ {"FLEXTRICK Glide", {0,.002f,3,.5f,.3f,2500,.5f,12,.05f,.3f,0,0,0,.75f, 0,.15f,0,0,0,0, 0,0,0,0,4,0,0,0,.25f}},
+ {"JERK Pluck",      {1,.001f,.18f,0,.12f,6000,.3f,7,.012f,0,6,0,.15f,.65f, 3,.55f,2,0,1,12, 0,.2f,0,0,4,0,.25f,0,.15f}},
+ {"JERK Siren",      {1,.01f,.5f,.8f,.15f,7000,.4f,12,.25f,.25f,14,.8f,.15f,.45f, 2,.4f,3,.2f,1,7, 0,0,0,0,4,0,.3f,0,.3f}},
+ {"FLEX Bells",      {1,.001f,1.4f,0,1.4f,11000,0,0,.02f,0,5,.1f,.45f,.65f, 0,.55f,0,.2f,1,19, .2f,0,0,0,4,0,.45f,.08f,0}},
+ {"SLEEPCORE Lull",  {1,.4f,2,.8f,2.5f,1600,0,0,.02f,.1f,14,.2f,.85f,.6f, 1,0,0,0,1,12, 0,.18f,0,0,4,0,.45f,.35f,0}},
+ {"SLEEPCORE Fog",   {1,1.2f,4,.9f,3.5f,900,.1f,0,.02f,0,24,.15f,1,.65f, 2,.2f,1,.3f,1,-12, 0,.3f,0,.1f,.4f,0,.5f,.55f,0}},
+ {"RAGE Lead",       {1,.005f,.6f,.8f,.2f,9000,.9f,0,.02f,.05f,22,.1f,.2f,.4f, 2,0,3,.25f,1,12, .15f,0,0,0,4,0,.2f,0,.7f}},
+ {"DEMON Choir",     {1,.2f,2,.8f,1.2f,2200,.6f,0,.02f,.2f,28,.4f,.6f,.5f, 2,.8f,3,.7f,1,-12, .45f,.25f,.2f,0,4,0,.3f,.4f,.35f}},
 };
 static const int numPresets = (int) std::size (presets);
 
@@ -212,7 +212,8 @@ public:
             const float old = e[echoPos];
             e[echoPos] = mix + old * p[ECHO] * .65f;
             echoPos = (echoPos + 1) % echo.getNumSamples();
-            mix = std::tanh ((mix + old * p[ECHO]) * p[VOL]);
+            mix = std::tanh (mix + old * p[ECHO]);
+            mix = juce::jlimit (-1.0f, 1.0f, mix * (1 + p[CLIP] * 12)) * (1 - p[CLIP] * .25f) * p[VOL];
             for (int c = 0; c < buf.getNumChannels(); ++c) buf.setSample (c, s, mix);
         }
     }
@@ -244,7 +245,7 @@ public:
     }
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "SoftBoom"; }
+    const juce::String getName() const override { return "pelmenone vst"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 5; }
@@ -259,45 +260,46 @@ private:
     int next = 0, echoPos = 0, crushCount = 0;
 };
 
-static const juce::Colour ink (0xff14101c), sun (0xffffd21e), sky (0xff35c8ff);
-static juce::Font toon (float h) { return juce::Font (juce::FontOptions ("Comic Sans MS", h, juce::Font::bold)); }
+static const juce::Colour blood (0xffc4000f), bone (0xffe4e0dc), coal (0xee0b0708);
+static juce::Font face (const char* data, int size, float h)
+{
+    return juce::Font (juce::FontOptions (juce::Typeface::createSystemTypefaceFor (data, (size_t) size)).withHeight (h));
+}
+static juce::Font txt (float h)   { return face (BinaryData::main_ttf, BinaryData::main_ttfSize, h); }
+static juce::Font title (float h) { return face (BinaryData::title_ttf, BinaryData::title_ttfSize, h); }
 
-// круглая крутилка: дуга значения и крутящийся смайлик внутри
 struct Look : juce::LookAndFeel_V4
 {
-    juce::Image smile = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize);
+    juce::Image verity = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize);
+    Look()
+    {
+        setColour (juce::ComboBox::backgroundColourId, coal);
+        setColour (juce::ComboBox::textColourId, bone);
+        setColour (juce::ComboBox::outlineColourId, blood);
+        setColour (juce::ComboBox::arrowColourId, blood);
+        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff0b0708));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, blood);
+        setColour (juce::TextButton::buttonColourId, coal);
+        setColour (juce::TextButton::textColourOffId, bone);
+    }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return txt (20); }
+    juce::Font getPopupMenuFont() override { return txt (18); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return txt (20); }
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override
     {
         auto c = juce::Rectangle<int> (x, y, w, h).toFloat().getCentre();
-        const float r = juce::jmin (w, h) * .5f - 3, a = a0 + pos * (a1 - a0);
-        g.setColour (ink); g.fillEllipse (c.x - r - 2, c.y - r - 2, 2 * r + 4, 2 * r + 4);
-        juce::Path arc; arc.addCentredArc (c.x, c.y, r - 2, r - 2, 0, a0, a, true);
-        g.setColour (sky); g.strokePath (arc, juce::PathStrokeType (4));
-        const float s = (r - 6) * 2;
-        g.drawImageTransformed (smile, juce::AffineTransform::scale (s / smile.getWidth())
-            .translated (c.x - s / 2, c.y - s / 2).rotated (a, c.x, c.y));
-    }
-};
-
-struct SmileButton : juce::Button
-{
-    juce::Image smile = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize);
-    SmileButton() : juce::Button ({}) {}
-    void paintButton (juce::Graphics& g, bool over, bool down) override
-    {
-        const int s = getHeight() - (down ? 6 : over ? 0 : 3);
-        g.drawImageWithin (smile, (getHeight() - s) / 2, (getHeight() - s) / 2, s, s, juce::RectanglePlacement::centred);
-        if (getWidth() > getHeight())
-        {
-            auto r = getLocalBounds().withTrimmedLeft (getHeight() + 4).toFloat();
-            g.setColour (ink.withAlpha (.85f)); g.fillRoundedRectangle (r, 12);
-            g.setColour (sun); g.setFont (toon (15)); g.drawText (getButtonText(), r, juce::Justification::centred);
-        }
-        else
-        {
-            g.setColour (ink); g.setFont (toon (26));
-            g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred);
-        }
+        const float r = juce::jmin (w, h) * .5f - 2, a = a0 + pos * (a1 - a0), s = (r - 6) * 2;
+        juce::Path back, arc;
+        back.addCentredArc (c.x, c.y, r - 2, r - 2, 0, a0, a1, true);
+        arc.addCentredArc (c.x, c.y, r - 2, r - 2, 0, a0, a, true);
+        g.setColour (juce::Colour (0xff2b2426)); g.strokePath (back, juce::PathStrokeType (4));
+        g.setColour (blood); g.strokePath (arc, juce::PathStrokeType (4));
+        const auto turn = juce::AffineTransform::rotation (a, c.x, c.y);
+        g.drawImageTransformed (verity, juce::AffineTransform::scale (s / verity.getWidth())
+            .translated (c.x - s / 2, c.y - s / 2).followedBy (turn));
+        juce::Path arrow;   // стрелка между глаз
+        arrow.addArrow ({ c.x, c.y + s * .05f, c.x, c.y - s * .49f }, s * .09f, s * .24f, s * .22f);
+        g.setColour (blood); g.fillPath (arrow, turn);
     }
 };
 
@@ -311,29 +313,29 @@ public:
         box.setSelectedId (s.program + 1, juce::dontSendNotification);
         box.onChange = [this] { if (box.getSelectedId() > 0) synth.load (box.getSelectedId() - 1); };
         auto step = [this] (int d) { box.setSelectedId ((synth.program + d + numPresets) % numPresets + 1); };
-        prev.setButtonText ("<"); next.setButtonText (">");
         prev.onClick = [step] { step (-1); };
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
         for (auto* c : std::initializer_list<juce::Component*> { &box, &prev, &next, &mode, &osc }) addAndMakeVisible (c);
-        for (int j = 0; j < (int) std::size (order); ++j)
+
+        put (SH1, 70, 228);  put (WP1, 172, 228);
+        put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
+        put (CUT, 744, 110); put (DRV, 876, 110); put (VOL, 810, 210);
+        for (int i = 0; i < 4; ++i)
         {
-            const int i = order[j];
-            auto& k = knobs[i];
-            k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-            k.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            k.setPopupDisplayEnabled (true, true, this);
-            addAndMakeVisible (k);
-            att[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s.state, ids[i], k);
-            k.setBounds (18 + (j % 9) * 98, 320 + (j / 9) * 116, 80, 88);
+            put (ATT + i, 36 + i * 92, 438);
+            put (PUN + i, 418 + (i % 2) * 150 + 30, 362 + (i / 2) * 84);
         }
-        prev.setBounds (300, 12, 48, 48);
-        box.setBounds (356, 18, 250, 36);
-        next.setBounds (614, 12, 48, 48);
-        mode.setBounds (680, 14, 100, 44);
-        osc.setBounds (786, 14, 104, 44);
-        setSize (900, 680);
+        const int fx[] = { FOLD, CRUSH, CLIP, RING, WOB, WRATE, GATE, ECHO, REV, DRUNK };
+        for (int i = 0; i < 10; ++i) put (fx[i], 34 + i * 96, 574);
+
+        prev.setBounds (330, 16, 40, 34);
+        box.setBounds (376, 16, 280, 34);
+        next.setBounds (662, 16, 40, 34);
+        mode.setBounds (760, 16, 100, 34);
+        osc.setBounds (868, 16, 116, 34);
+        setSize (1000, 680);
         startTimerHz (30);
     }
     ~Editor() override { setLookAndFeel (nullptr); }
@@ -341,47 +343,45 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.drawImage (bg, getLocalBounds().toFloat());
-        g.setFont (toon (34));
-        g.setColour (ink); g.drawText ("SoftBoom", 23, 17, 250, 40, juce::Justification::left);
-        g.setColour (sun); g.drawText ("SoftBoom", 20, 14, 250, 40, juce::Justification::left);
+        g.setColour (coal); g.fillRect (0, 0, 1000, 64);
+        g.setColour (blood); g.fillRect (0, 64, 1000, 2);
+        g.setFont (title (27)); g.drawText ("pelmenone", 12, 8, 270, 36, juce::Justification::left);
+        g.setColour (bone); g.setFont (txt (18)); g.drawText ("v s t", 14, 42, 100, 18, juce::Justification::left);
 
         const bool two = synth.get (OSC2) > .5f;
-        for (int d = 0; d < 3; ++d)
-        {
-            auto r = screen (d);
-            g.setColour (ink.withAlpha (.8f)); g.fillRoundedRectangle (r, 16);
-            g.setColour (sun); g.drawRoundedRectangle (r, 16, 3);
-            g.setFont (toon (14));
-            g.drawText (d == 0 ? "OSC 1" : d == 1 ? (two ? "OSC 2" : "OSC 2 (off)") : "SOUND", r.reduced (10, 6), juce::Justification::topLeft);
-            auto a = r.reduced (10, 30);
-            juce::Path path;
-            int start = 0;
-            if (d == 2)   // ловим переход через ноль, чтобы картинка не дрожала
-            {
-                start = (synth.scopePos.load() + 2048 - 1200) & 2047;
-                for (int i = 0; i < 500; ++i, start = (start + 1) & 2047)
-                    if (synth.scope[start] <= 0 && synth.scope[(start + 1) & 2047] > 0) break;
-            }
-            for (int i = 0; i <= 200; ++i)
-            {
-                const float v = d == 2 ? synth.scope[(start + i * 3) & 2047]
-                              : wave (i / 100.0, synth.get (d == 0 ? SH1 : SH2), synth.get (d == 0 ? WP1 : WP2));
-                const float x = a.getX() + a.getWidth() * i / 200.0f;
-                const float y = a.getCentreY() - juce::jlimit (-1.0f, 1.0f, v) * a.getHeight() * .5f;
-                if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
-            }
-            g.setColour (d == 1 && ! two ? juce::Colours::grey : sky);
-            g.strokePath (path, juce::PathStrokeType (3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-        g.setFont (toon (13));
-        for (int i : order)
-        {
-            auto r = juce::Rectangle<int> (knobs[i].getX() - 8, knobs[i].getBottom() + 2, 96, 18);
-            g.setColour (ink.withAlpha (.8f)); g.fillRoundedRectangle (r.toFloat().reduced (5, 0), 8);
-            g.setColour (juce::Colours::white); g.drawText (names[i], r, juce::Justification::centred);
-        }
+        panel (g, { 10, 74, 290, 252 }, "OSC A");
+        panel (g, { 308, 74, 392, 252 }, two ? "OSC B" : "OSC B  (off)");
+        panel (g, { 708, 74, 282, 252 }, "FILTER");
+        panel (g, { 10, 334, 390, 200 }, "ENVELOPE");
+        panel (g, { 408, 334, 292, 200 }, "PITCH");
+        panel (g, { 708, 334, 282, 200 }, "OUTPUT");
+        panel (g, { 10, 542, 980, 128 }, "FX RACK");
+
+        for (int d = 0; d < 2; ++d)
+            graph (g, screen (d), d == 0 || two ? blood : juce::Colours::grey, 200, [&] (int i)
+                   { return wave (i / 100.0, synth.get (d == 0 ? SH1 : SH2), synth.get (d == 0 ? WP1 : WP2)); });
+
+        int start = (synth.scopePos.load() + 2048 - 1200) & 2047;
+        for (int i = 0; i < 500; ++i, start = (start + 1) & 2047)
+            if (synth.scope[start] <= 0 && synth.scope[(start + 1) & 2047] > 0) break;
+        graph (g, { 720, 368, 258, 152 }, bone, 200, [&] (int i) { return synth.scope[(start + i * 3) & 2047]; });
+
+        // график огибающей
+        const float a = synth.get (ATT), d = synth.get (DEC), su = synth.get (SUS), r = synth.get (REL);
+        const float k = 340.0f / (a + d + r + 1.5f), top = 366, bot = 428;
+        juce::Path env;
+        env.startNewSubPath (32, bot);
+        env.lineTo (32 + a * k, top);
+        env.lineTo (32 + (a + d) * k, bot - su * (bot - top));
+        env.lineTo (32 + (a + d + 1.5f) * k, bot - su * (bot - top));
+        env.lineTo (372, bot);
+        g.setColour (blood); g.strokePath (env, juce::PathStrokeType (2.5f));
+
+        g.setFont (txt (15)); g.setColour (bone);
+        for (int i = 1; i < N; ++i)
+            if (knobs[i].isVisible())
+                g.drawText (names[i], knobs[i].getX() - 14, knobs[i].getBottom(), knobs[i].getWidth() + 28, 18, juce::Justification::centred);
     }
-    // мышкой по экрану осциллятора: вправо-влево гнёт волну, вверх-вниз меняет форму
     void mouseDown (const juce::MouseEvent& e) override { mouseDrag (e); }
     void mouseDrag (const juce::MouseEvent& e) override
     {
@@ -394,7 +394,40 @@ public:
         }
     }
 private:
-    static juce::Rectangle<float> screen (int d) { return { 16.0f + d * 292.0f, 80.0f, 284.0f, 220.0f }; }
+    static juce::Rectangle<float> screen (int d) { return d == 0 ? juce::Rectangle<float> (20, 106, 270, 114) : juce::Rectangle<float> (318, 106, 372, 114); }
+    void put (int i, int x, int y)
+    {
+        auto& k = knobs[i];
+        k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k.setPopupDisplayEnabled (true, true, this);
+        addAndMakeVisible (k);
+        att[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (synth.state, ids[i], k);
+        k.setBounds (x, y, 68, 68);
+    }
+    static void panel (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& name)
+    {
+        g.setColour (coal.withAlpha (.86f)); g.fillRoundedRectangle (r, 5);
+        g.setColour (juce::Colour (0xff6a5c5e)); g.drawRoundedRectangle (r, 5, 1);
+        g.setColour (blood); g.fillRect (r.getX() + 1, r.getY() + 1, r.getWidth() - 2, 24.0f);
+        g.setColour (bone); g.setFont (txt (18));
+        g.drawText (name, r.withHeight (26).reduced (9, 0), juce::Justification::centredLeft);
+    }
+    template <class F> static void graph (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col, int n, F f)
+    {
+        g.setColour (juce::Colours::black); g.fillRect (r);
+        g.setColour (juce::Colour (0xff2b2426));
+        for (int i = 1; i < 8; ++i) g.drawVerticalLine ((int) (r.getX() + i * r.getWidth() / 8), r.getY(), r.getBottom());
+        g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
+        juce::Path p;
+        for (int i = 0; i <= n; ++i)
+        {
+            const float x = r.getX() + r.getWidth() * i / n;
+            const float y = r.getCentreY() - juce::jlimit (-1.0f, 1.0f, (float) f (i)) * r.getHeight() * .44f;
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        g.setColour (col); g.strokePath (p, juce::PathStrokeType (2.5f));
+    }
     void timerCallback() override
     {
         mode.setButtonText (synth.get (MODE) < .5f ? "808" : "LEAD");
@@ -405,10 +438,7 @@ private:
     Look look;
     juce::Image bg = juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize);
     juce::ComboBox box;
-    SmileButton prev, next, mode, osc;
-    static constexpr int order[] = { SH1, WP1, SH2, WP2, SEMI, DET, CUT, DRV, VOL,
-                                     ATT, DEC, SUS, REL, PUN, PTIME, GLIDE, VIB, REV,
-                                     FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK };
+    juce::TextButton prev { "<" }, next { ">" }, mode, osc;
     juce::Slider knobs[N];
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att[N];
 };
