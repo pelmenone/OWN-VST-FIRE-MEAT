@@ -3,7 +3,7 @@
 #include "BinaryData.h"
 
 enum { MODE, ATT, DEC, SUS, REL, CUT, DRV, PUN, PTIME, GLIDE, DET, VIB, REV, VOL,
-       SH1, WP1, SH2, WP2, OSC2, SEMI, FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK, CLIP, ETIME, EMODE, EFB, RFREQ, GDIV, RSIZE, DSPEED, N };
+       SH1, WP1, SH2, WP2, OSC2, SEMI, FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK, CLIP, DTIME, EMODE, EFB, RFREQ, GDIV, RSIZE, DSPEED, N };
 static const char* ids[N] = {"mode","attack","decay","sustain","release","cutoff","drive","punch","punchtime","glide","detune","vibrato","reverb","gain",
  "shape1","warp1","shape2","warp2","osc2","semi2","fold","crush","ring","wobble","wobrate","gate","echo","drunk","clip","etime","emode","efb","rfreq","gdiv","rsize","dspeed"};
 static const char* names[N] = {"Mode","Attack","Decay","Sustain","Release","Cutoff","Drive","Punch","Punch Time","Glide","Detune","Vibrato","Reverb","Volume",
@@ -29,7 +29,7 @@ static const int numPresets = (int) std::size (presets);
 static float presetValue (int i, int k)
 {
     static const float extra[] = { 3, 0, .45f, 317, 1, .8f, .7f };
-    return k <= CLIP ? presets[i].v[k] : extra[k - ETIME];
+    return k <= CLIP ? presets[i].v[k] : extra[k - DTIME];
 }
 // понятные числа: проценты, мс, герцы
 static juce::String show (int i, float v)
@@ -87,7 +87,7 @@ public:
         for (int i = 0; i < N; ++i)
         {
             juce::NormalisableRange<float> r (lo[i], hi[i]);
-            if (i == MODE || i == OSC2 || i == SEMI || i == ETIME || i == EMODE || i == GDIV) r.interval = 1;
+            if (i == MODE || i == OSC2 || i == SEMI || i == DTIME || i == EMODE || i == GDIV) r.interval = 1;
             if (i == CUT) r.setSkewForCentre (1500);
             l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (ids[i], 1), names[i], r, presetValue (0, i),
                    juce::AudioParameterFloatAttributes().withStringFromValueFunction ([i] (float v, int) { return show (i, v); })));
@@ -137,7 +137,7 @@ public:
         {
             static const double beats[] = { 2, 1, .75, .5, .25 };
             const int len = echo.getNumSamples(), m = (int) p[EMODE];
-            const int delay = juce::jlimit (1, len - 1, (int) (beats[(int) p[ETIME]] * 60 / bpm * rate));
+            const int delay = juce::jlimit (1, len - 1, (int) (beats[(int) p[DTIME]] * 60 / bpm * rate));
             auto* L = buf.getWritePointer (0); auto* R = buf.getWritePointer (1);
             auto* eL = echo.getWritePointer (0); auto* eR = echo.getWritePointer (1);
             for (int i = 0; i < buf.getNumSamples(); ++i)
@@ -374,7 +374,7 @@ public:
         }
         put (DRUNK, 420, 606); put (DSPEED, 512, 606);
         knobs[DRUNK].setSize (54, 54); knobs[DSPEED].setSize (54, 54);
-        eTime.onClick = [this] { cycle (ETIME, 5); };
+        eTime.onClick = [this] { cycle (DTIME, 5); };
         eMode.onClick = [this] { cycle (EMODE, 3); };
         gDiv.onClick  = [this] { cycle (GDIV, 3); };
         eTime.setBounds ((int) card (6).getX() + 12, (int) card (6).getY() + 134, 70, 28);
@@ -552,7 +552,7 @@ private:
         const char* divs[]  = { "1/4", "1/8", "1/16" };
         mode.setButtonText (synth.get (MODE) < .5f ? "808" : "LEAD");
         osc.setButtonText (synth.get (OSC2) < .5f ? "1 OSC" : "2 OSC");
-        eTime.setButtonText (times[(int) synth.get (ETIME)]);
+        eTime.setButtonText (times[(int) synth.get (DTIME)]);
         eMode.setButtonText (modes[(int) synth.get (EMODE)]);
         gDiv.setButtonText (divs[(int) synth.get (GDIV)]);
         float sum = 0;
