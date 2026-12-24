@@ -19,7 +19,7 @@ function(get_font url out)
 endfunction()
 get_font(${GF}/newrocker/NewRocker-Regular.ttf main.ttf)
 get_font(${GF}/nosifer/Nosifer-Regular.ttf title.ttf)
-juce_add_binary_data(Pics SOURCES Source/bg.jpg Source/smile.png
+juce_add_binary_data(Pics SOURCES Source/bg.jpg Source/bgbw.jpg Source/bgpink.jpg Source/smile.png
   ${CMAKE_BINARY_DIR}/fonts/main.ttf ${CMAKE_BINARY_DIR}/fonts/title.ttf)
 target_sources(SoftBoom PRIVATE Source/Plugin.cpp)
 target_compile_definitions(SoftBoom PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

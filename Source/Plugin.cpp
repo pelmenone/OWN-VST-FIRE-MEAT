@@ -2,36 +2,8 @@
 #include <juce_dsp/juce_dsp.h>
 #include "BinaryData.h"
 
-enum { MODE, ATT, DEC, SUS, REL, CUT, DRV, PUN, PTIME, GLIDE, DET, VIB, REV, VOL,
-       SH1, WP1, SH2, WP2, OSC2, SEMI, FOLD, CRUSH, RING, WOB, WRATE, GATE, ECHO, DRUNK, CLIP, DTIME, EMODE, EFB, RFREQ, GDIV, RSIZE, DSPEED, N };
-static const char* ids[N] = {"mode","attack","decay","sustain","release","cutoff","drive","punch","punchtime","glide","detune","vibrato","reverb","gain",
- "shape1","warp1","shape2","warp2","osc2","semi2","fold","crush","ring","wobble","wobrate","gate","echo","drunk","clip","etime","emode","efb","rfreq","gdiv","rsize","dspeed"};
-static const char* names[N] = {"Mode","Attack","Decay","Sustain","Release","Cutoff","Drive","Punch","Punch Time","Glide","Detune","Vibrato","Reverb","Volume",
- "Shape 1","Warp 1","Shape 2","Warp 2","Osc 2","Semi 2","Fold","Crush","Alien Ring","Wobble","Wob Speed","Stutter","Echo","Drunk","Clip","Time","Mode","Feedback","Freq","Rate","Size","Speed"};
-static const float lo[N] = {0,.001f,.05f,0,.01f,80,0,0,.005f,0,0,0,0,0,      0,0,0,0,0,-24,0,0,0,0,.2f,0,0,0, 0,0,0,0,30,0,0,.1f};
-static const float hi[N] = {1,2,6,1,4,18000,1,36,.3f,.5f,30,1,1,1,           3,1,3,1,1,24,1,1,1,1,20,1,1,1,1, 4,2,.9f,2000,2,1,6};
-
-struct Preset { const char* name; float v[N]; };
-static const Preset presets[] = {
-//  mode att  dec sus rel cut drv pun pt gl det vib rev vol s1 w1 s2 w2 o2 semi fold crush ring wob rate gate echo drunk clip
- {"JERK 808 Clip",   {0,.001f,1.2f,.3f,.12f,5000,.6f,24,.03f,.04f,0,0,0,.7f, 0,0,0,0,0,0, 0,0,0,0,4,0,0,0,.5f}},
- {"BLOWN 808",       {0,.001f,2.5f,.4f,.2f,9000,1,28,.04f,.07f,0,0,0,.55f, 1,.3f,3,0,1,-12, .25f,.15f,0,0,4,0,0,0,.85f}},
- {"FLEXTRICK Glide", {0,.002f,3,.5f,.3f,2500,.5f,12,.05f,.3f,0,0,0,.75f, 0,.15f,0,0,0,0, 0,0,0,0,4,0,0,0,.25f}},
- {"JERK Pluck",      {1,.001f,.18f,0,.12f,6000,.3f,7,.012f,0,6,0,.15f,.65f, 3,.55f,2,0,1,12, 0,.2f,0,0,4,0,.25f,0,.15f}},
- {"JERK Siren",      {1,.01f,.5f,.8f,.15f,7000,.4f,12,.25f,.25f,14,.8f,.15f,.45f, 2,.4f,3,.2f,1,7, 0,0,0,0,4,0,.3f,0,.3f}},
- {"FLEX Bells",      {1,.001f,1.4f,0,1.4f,11000,0,0,.02f,0,5,.1f,.45f,.65f, 0,.55f,0,.2f,1,19, .2f,0,0,0,4,0,.45f,.08f,0}},
- {"SLEEPCORE Lull",  {1,.4f,2,.8f,2.5f,1600,0,0,.02f,.1f,14,.2f,.85f,.6f, 1,0,0,0,1,12, 0,.18f,0,0,4,0,.45f,.35f,0}},
- {"SLEEPCORE Fog",   {1,1.2f,4,.9f,3.5f,900,.1f,0,.02f,0,24,.15f,1,.65f, 2,.2f,1,.3f,1,-12, 0,.3f,0,.1f,.4f,0,.5f,.55f,0}},
- {"RAGE Lead",       {1,.005f,.6f,.8f,.2f,9000,.9f,0,.02f,.05f,22,.1f,.2f,.4f, 2,0,3,.25f,1,12, .15f,0,0,0,4,0,.2f,0,.7f}},
- {"DEMON Choir",     {1,.2f,2,.8f,1.2f,2200,.6f,0,.02f,.2f,28,.4f,.6f,.5f, 2,.8f,3,.7f,1,-12, .45f,.25f,.2f,0,4,0,.3f,.4f,.35f}},
-};
-static const int numPresets = (int) std::size (presets);
-static float presetValue (int i, int k)
-{
-    static const float extra[] = { 3, 0, .45f, 317, 1, .8f, .7f };
-    return k <= CLIP ? presets[i].v[k] : extra[k - DTIME];
-}
-// понятные числа: проценты, мс, герцы
+#include "Params.h"
+#include "Presets.h"
 static juce::String show (int i, float v)
 {
     if (i == ATT || i == DEC || i == REL || i == PTIME || i == GLIDE)
@@ -40,9 +12,16 @@ static juce::String show (int i, float v)
     if (i == WRATE || i == DSPEED) return juce::String (v, 1) + " Hz";
     if (i == SEMI || i == PUN) return juce::String (juce::roundToInt (v)) + " st";
     if (i == DET) return juce::String (juce::roundToInt (v)) + " ct";
+    if (i == BEATSLEW) return juce::String (juce::roundToInt (v)) + " ms";
     if (i == SH1 || i == SH2) return juce::String (v, 1);
     return juce::String (juce::roundToInt (v * 100)) + "%";
 }
+static const float patterns[10][16] = {
+ {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}, {1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0}, {1,1,1,1,0,0,0,0,1,1,1,1,0,0,0,0},
+ {1,0,1,1,0,1,0,1,1,0,1,1,0,1,0,1}, {.2f,.5f,.8f,1,.2f,.5f,.8f,1,.2f,.5f,.8f,1,.2f,.5f,.8f,1}, {1,.3f,1,.3f,1,.3f,.3f,1,1,.3f,1,.3f,1,1,.3f,1},
+ {1,.9f,.8f,.7f,.6f,.5f,.4f,.3f,.2f,.1f,0,0,0,0,0,0}, {1,0,.5f,1,0,0,1,.3f,0,1,0,.6f,1,0,0,.4f},
+ {.3f,1,.3f,.6f,.3f,1,.3f,.6f,.3f,1,.3f,.6f,.3f,1,1,.3f}, {.06f,.12f,.18f,.25f,.31f,.37f,.44f,.5f,.56f,.62f,.7f,.75f,.82f,.88f,.94f,1}};
+static const char* patNames[10] = { "CUSTOM / LIVE","STUTTER","HALF-TIME","GATE","PUMP","RAGE","TAPE STOP","GLITCH","UNDERGROUND","REVERSE" };
 
 // форма волны: shape 0 синус, 1 треугольник, 2 пила, 3 квадрат; warp гнёт фазу
 static float wave (double ph, float shape, float warp)
@@ -74,7 +53,8 @@ class SoftBoom : public juce::AudioProcessor
 {
 public:
     juce::AudioProcessorValueTreeState state;
-    int program = 0;
+    int program = 0, theme = 0;
+    juce::String presetName = presets[0].name;
     float scope[2048] = {};
     std::atomic<int> scopePos { 0 };
 
@@ -87,9 +67,9 @@ public:
         for (int i = 0; i < N; ++i)
         {
             juce::NormalisableRange<float> r (lo[i], hi[i]);
-            if (i == MODE || i == OSC2 || i == SEMI || i == DTIME || i == EMODE || i == GDIV) r.interval = 1;
+            if (i == MODE || i == OSC2 || i == SEMI || i == DTIME || i == EMODE || i == GDIV || i == BEATON || i == BEATDIV) r.interval = 1;
             if (i == CUT) r.setSkewForCentre (1500);
-            l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (ids[i], 1), names[i], r, presetValue (0, i),
+            l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (ids[i], 1), names[i], r, defv[i],
                    juce::AudioParameterFloatAttributes().withStringFromValueFunction ([i] (float v, int) { return show (i, v); })));
         }
         return l;
@@ -120,6 +100,12 @@ public:
         for (int i = 0; i < N; ++i) p[i] = get (i);
         for (auto& v : voices) v.env.setParameters ({ p[ATT], p[DEC], p[SUS], p[REL] });
 
+        if (auto* head = getPlayHead())
+            if (auto info = head->getPosition())
+            {
+                if (auto t = info->getBpm()) bpm = juce::jmax (40.0, *t);
+                if (auto q = info->getPpqPosition()) beatPos = *q;
+            }
         int pos = 0;
         for (const auto m : midi)
         {
@@ -207,6 +193,7 @@ public:
         const bool bass = p[MODE] < .5f, two = p[OSC2] > .5f;
         const float glide = p[GLIDE] > 0 ? 1 - std::exp (-1.0f / (p[GLIDE] * .35f * (float) rate)) : 1.0f;
         const float drive = 1 + p[DRV] * 9;
+        const float slew = 1 - std::exp (-1.0f / (p[BEATSLEW] * .001f * (float) rate));
         const double tau = juce::MathConstants<double>::twoPi;
         const double d = std::exp2 (p[DET] / 1200.0), semi = std::exp2 (p[SEMI] / 12.0);
         for (int s = from; s < to; ++s)
@@ -216,7 +203,7 @@ public:
             drunkPhase += tau * p[DSPEED] / rate;
             const float cut = juce::jlimit (30.0f, (float) rate * .45f,
                 p[CUT] * std::pow (2.0f, p[WOB] * 3 * ((float) std::sin (wobPhase) - .6f)));
-            const double drunk = p[DRUNK] * .7 * (std::sin (drunkPhase) + .5 * std::sin (drunkPhase * 3.3));
+            const double drunk = p[DRUNK] * 4 * (std::sin (drunkPhase) + .5 * std::sin (drunkPhase * 3.3));
             float mix = 0;
             for (auto& v : voices)
             {
@@ -226,11 +213,12 @@ public:
                          + p[VIB] * .3 * std::sin (v.lfo) * juce::jmin (1.0, v.time * 2);
                 const double dt = 440.0 * std::exp2 ((n - 69) / 12) / rate;
                 const double dt2 = dt / d * semi;
-                float x = .5f * (wave (v.p1, p[SH1], p[WP1]) + wave (v.p1 + dt * .5, p[SH1], p[WP1]));
+                float x = p[LVL1] * .5f * (wave (v.p1, p[SH1], p[WP1]) + wave (v.p1 + dt * .5, p[SH1], p[WP1]));
                 if (two) x = .6f * (x + .5f * (wave (v.p2, p[SH2], p[WP2]) + wave (v.p2 + dt2 * .5, p[SH2], p[WP2])));
                 v.p1 += dt * (two ? d : 1.0); v.p1 -= std::floor (v.p1);
                 v.p2 += dt2; v.p2 -= std::floor (v.p2);
                 x = std::tanh (x * drive) / std::tanh (drive);
+                x += p[NOISE] * (rng.nextFloat() * 2 - 1);
                 if (s == from || (s & 15) == 0) v.filter.setCutoffFrequency (cut);
                 x = v.filter.processSample (0, x);
                 mix += x * (bass ? 1.0f : .45f) * v.env.getNextSample() * (.3f + .7f * v.vel);
@@ -246,10 +234,50 @@ public:
                 mix = crushHold;
             }
             if (p[GATE] > 0 && gatePhase > .5) mix *= 1 - p[GATE];
+            if (p[BEATON] > .5f)
+            {
+                const int st = (int) std::floor (beatPos / (.5 / (1 << (int) p[BEATDIV]))) & 15;
+                beatGain += (1 - p[BEATMIX] * (1 - p[STEP + st]) - beatGain) * slew;
+                beatPos += bpm / 60 / rate;
+                mix *= beatGain;
+            }
             mix = std::tanh (mix);
-            mix = juce::jlimit (-1.0f, 1.0f, mix * (1 + p[CLIP] * 12)) * (1 - p[CLIP] * .25f) * p[VOL];
+            mix = juce::jlimit (-1.0f, 1.0f, mix * (1 + p[CLIP] * 12)) * (1 - p[CLIP] * .25f) * p[VOL] * .5f;
             for (int c = 0; c < buf.getNumChannels(); ++c) buf.setSample (c, s, mix);
         }
+    }
+
+    juce::StringArray usedSeeds;
+    // новый звук из числа seed; использованные seed хранятся в проекте, повтора не будет
+    void randomize (int cat)
+    {
+        juce::int64 seed;
+        do seed = juce::Random::getSystemRandom().nextInt64() & 0xffffffffffLL; while (usedSeeds.contains (juce::String (seed)));
+        usedSeeds.add (juce::String (seed));
+        juce::Random r (seed);
+        auto R = [&] (float a, float b) { return a + (b - a) * r.nextFloat(); };
+        auto L = [&] (float a, float b) { return a * std::pow (b / a, r.nextFloat()); };
+        auto ch = [&] (float q) { return r.nextFloat() < q; };
+        if (cat < 0) cat = r.nextInt (5);
+        const bool bass = cat == 0, pl = cat == 2;
+        float v[N]; for (int k = 0; k < N; ++k) v[k] = defv[k];
+        v[MODE] = bass ? 0.0f : 1.0f; v[VOL] = R (.42f, .52f);
+        v[ATT] = bass || pl ? R (.001f, .004f) : L (.005f, 1.2f);  v[DEC] = bass ? R (1, 4) : pl ? R (.1f, .5f) : R (.4f, 3);
+        v[SUS] = bass ? R (0, .4f) : pl ? 0.0f : R (.4f, .95f);      v[REL] = bass ? R (.1f, .4f) : pl ? R (.08f, .4f) : L (.2f, 3);
+        v[CUT] = bass ? L (1500, 9000) : L (1500, 14000);             v[DRV] = R (0, bass ? .9f : .4f);
+        v[PUN] = bass ? R (8, 34) : ch (.3f) ? R (-12, 12) : 0.0f;   v[PTIME] = R (.02f, .2f);
+        v[GLIDE] = ch (.4f) ? R (0, .3f) : 0.0f;                      v[SH1] = bass ? R (0, 1.2f) : R (0, 3);
+        v[WP1] = ch (.6f) ? R (0, .9f) : 0.0f;                        v[OSC2] = ch (bass ? .3f : .7f) ? 1.0f : 0.0f;
+        v[SH2] = R (0, 3); v[WP2] = R (0, .9f);
+        const float semis[] = { -12, -7, 0, 5, 7, 12, 19 }; v[SEMI] = semis[r.nextInt (7)];
+        v[DET] = bass ? 0.0f : R (0, 30);                             v[VIB] = bass ? 0.0f : R (0, .6f);
+        v[FOLD] = ch (.3f) ? R (.1f, .7f) : 0.0f;  v[CRUSH] = ch (.2f) ? R (.1f, .6f) : 0.0f;  v[RING] = ch (.15f) ? R (.1f, .5f) : 0.0f;
+        v[WOB] = ch (.25f) ? R (.1f, .7f) : 0.0f;  v[WRATE] = L (.5f, 12);  v[GATE] = ch (.15f) ? R (.2f, .7f) : 0.0f;
+        v[ECHO] = ch (.5f) ? R (.1f, .5f) : 0.0f;  v[DTIME] = (float) r.nextInt (5);  v[EMODE] = (float) r.nextInt (3);  v[EFB] = R (.2f, .7f);
+        v[REV] = bass || ! ch (.6f) ? 0.0f : R (.1f, .7f);            v[DRUNK] = ch (.2f) ? R (.1f, .7f) : 0.0f;
+        v[CLIP] = R (0, bass ? .8f : .3f);                            v[NOISE] = ch (.1f) ? R (.05f, .3f) : 0.0f;
+        for (int k = 0; k < N; ++k) if (k < STEP) set (k, v[k]);
+        presetName = "RANDOM " + juce::String (usedSeeds.size());
     }
 
     int getNumPrograms() override { return numPresets; }
@@ -259,13 +287,14 @@ public:
     void setCurrentProgram (int i) override { if (i != program && i >= 0 && i < numPresets) load (i); }
     void load (int i)
     {
-        program = i;
+        program = i; presetName = presets[i].name;
         for (int k = 0; k < N; ++k) set (k, presetValue (i, k));
     }
     void getStateInformation (juce::MemoryBlock& d) override
     {
         auto t = state.copyState();
-        t.setProperty ("program", program, nullptr);
+        t.setProperty ("program", program, nullptr); t.setProperty ("theme", theme, nullptr);
+        t.setProperty ("seeds", usedSeeds.joinIntoString (","), nullptr); t.setProperty ("pname", presetName, nullptr);
         if (auto xml = t.createXml()) copyXmlToBinary (*xml, d);
     }
     void setStateInformation (const void* d, int size) override
@@ -274,6 +303,9 @@ public:
         {
             auto t = juce::ValueTree::fromXml (*xml);
             program = juce::jlimit (0, numPresets - 1, (int) t.getProperty ("program", 0));
+            theme = juce::jlimit (0, 2, (int) t.getProperty ("theme", 0));
+            usedSeeds.clear(); usedSeeds.addTokens (t.getProperty ("seeds").toString(), ",", ""); usedSeeds.removeEmptyStrings();
+            presetName = t.getProperty ("pname", presets[program].name).toString();
             state.replaceState (t);
         }
     }
@@ -292,9 +324,13 @@ private:
     float p[N] = {}, lastNote = 60, crushHold = 0;
     double bpm = 140, rate = 44100, wobPhase = 0, gatePhase = 0, drunkPhase = 0, ringPhase = 0;
     int next = 0, echoPos = 0, crushCount = 0;
+    juce::Random rng;
+    double beatPos = 0;
+    float beatGain = 1;
 };
 
-static const juce::Colour blood (0xffc4000f), bone (0xffe4e0dc), coal (0xee0b0708);
+static juce::Colour blood (0xffc4000f), arrowc (0xffc4000f), hdrc (0xffe4e0dc);
+static const juce::Colour bone (0xffe4e0dc), coal (0xee0b0708);
 struct Fonts
 {
     juce::Typeface::Ptr main = juce::Typeface::createSystemTypefaceFor (BinaryData::main_ttf, (size_t) BinaryData::main_ttfSize);
@@ -334,8 +370,24 @@ struct Look : juce::LookAndFeel_V4
             .translated (c.x - s / 2, c.y - s / 2).followedBy (turn));
         juce::Path arrow;   // стрелка между глаз
         arrow.addArrow ({ c.x, c.y + s * .05f, c.x, c.y - s * .49f }, s * .09f, s * .24f, s * .22f);
-        g.setColour (blood); g.fillPath (arrow, turn);
+        g.setColour (arrowc); g.fillPath (arrow, turn);
     }
+};
+
+struct PresetList : juce::ListBoxModel
+{
+    std::vector<int> items; std::function<void (int)> pick; int* current = nullptr;
+    int getNumRows() override { return (int) items.size(); }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool sel) override
+    {
+        if (row >= (int) items.size()) return;
+        const int i = items[(size_t) row];
+        if (sel || (current != nullptr && *current == i)) { g.setColour (blood.withAlpha (.8f)); g.fillRect (0, 0, w, h); }
+        g.setColour (bone); g.setFont (txt (19));
+        g.drawText (presets[i].name, 12, 0, w - 90, h, juce::Justification::centredLeft);
+        g.setColour (bone.withAlpha (.5f)); g.drawText (catNames[presets[i].cat], w - 80, 0, 70, h, juce::Justification::centredRight);
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override { if (row < (int) items.size() && pick) pick (items[(size_t) row]); }
 };
 
 class Editor : public juce::AudioProcessorEditor, juce::Timer
@@ -345,19 +397,16 @@ public:
     {
         setOpaque (true);
         setLookAndFeel (&look);
-        for (int i = 0; i < numPresets; ++i) box.addItem (presets[i].name, i + 1);
-        box.setSelectedId (s.program + 1, juce::dontSendNotification);
-        box.onChange = [this] { if (box.getSelectedId() > 0) synth.load (box.getSelectedId() - 1); };
-        auto step = [this] (int d) { box.setSelectedId ((synth.program + d + numPresets) % numPresets + 1); };
+        auto step = [this] (int d) { synth.load ((synth.program + d + numPresets) % numPresets); };
         prev.onClick = [step] { step (-1); };
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
-        for (auto* c : std::initializer_list<juce::Component*> { &box, &prev, &next, &mode, &osc, &tabSynth, &tabFx, &eTime, &eMode, &gDiv }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &mode, &osc, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &themeBtn, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list }) addAndMakeVisible (c);
 
-        put (SH1, 70, 228);  put (WP1, 172, 228);
+        put (SH1, 32, 228); put (WP1, 110, 228); put (LVL1, 188, 228);
         put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
-        put (CUT, 744, 110); put (DRV, 876, 110); put (VOL, 810, 210);
+        put (CUT, 744, 110); put (DRV, 876, 110); put (NOISE, 744, 210); put (VOL, 876, 210); put (BEATMIX, 744, 262); put (BEATSLEW, 856, 262);
         for (int i = 0; i < 4; ++i)
         {
             put (ATT + i, 36 + i * 92, 438);
@@ -380,17 +429,35 @@ public:
         eTime.setBounds ((int) card (6).getX() + 12, (int) card (6).getY() + 134, 70, 28);
         eMode.setBounds ((int) card (6).getX() + 88, (int) card (6).getY() + 134, 142, 28);
         gDiv.setBounds ((int) card (5).getX() + 60, (int) card (5).getY() + 134, 120, 28);
-        tabSynth.setBounds (150, 16, 80, 34);
-        tabFx.setBounds (236, 16, 70, 34);
-        tabSynth.onClick = [this] { show_ (0); };
-        tabFx.onClick = [this] { show_ (1); };
-        prev.setBounds (330, 16, 40, 34);
-        box.setBounds (376, 16, 280, 34);
-        next.setBounds (662, 16, 40, 34);
-        mode.setBounds (760, 16, 100, 34);
-        osc.setBounds (868, 16, 116, 34);
-        show_ (0);
+        tabSynth.setBounds (138, 16, 64, 34); tabFx.setBounds (206, 16, 44, 34);
+        tabBeat.setBounds (254, 16, 58, 34);  tabList.setBounds (316, 16, 58, 34);
+        tabSynth.onClick = [this] { show_ (0); }; tabFx.onClick = [this] { show_ (1); };
+        tabBeat.onClick = [this] { show_ (2); };  tabList.onClick = [this] { show_ (3); };
+        nameBtn.onClick = [this] { show_ (3); };
+        rnd.onClick = [this] { synth.randomize (cat); };
+        themeBtn.onClick = [this] { setTheme ((synth.theme + 1) % 3); };
+        beatOn.onClick = [this] { synth.set (BEATON, synth.get (BEATON) < .5f ? 1.0f : 0.0f); };
+        beatDiv.onClick = [this] { cycle (BEATDIV, 3); };
+        beatOn.setBounds (730, 108, 110, 30); beatDiv.setBounds (850, 108, 120, 30);
+        const char* cn[] = { "ALL", "808", "LEAD", "PLUCK", "SYNTH", "FX" };
+        for (int k = 0; k < 6; ++k)
+        {
+            catBtn[k].setButtonText (cn[k]); addAndMakeVisible (catBtn[k]);
+            catBtn[k].setBounds (22, 108 + k * 46, 126, 36);
+            catBtn[k].onClick = [this, k] { cat = k - 1; refreshList(); show_ (3); };
+        }
+        model.pick = [this] (int i) { synth.load (i); list.repaint(); };
+        model.current = &synth.program;
+        list.setRowHeight (30); list.setBounds (180, 108, 540, 412);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+        list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
+        refreshList();
+        prev.setBounds (382, 16, 32, 34);  nameBtn.setBounds (418, 16, 210, 34);  next.setBounds (632, 16, 32, 34);
+        rnd.setBounds (672, 16, 98, 34);   themeBtn.setBounds (776, 16, 66, 34);
+        mode.setBounds (848, 16, 66, 34);  osc.setBounds (920, 16, 72, 34);
+        rnd.setButtonText ("RANDOM"); themeBtn.setButtonText ("THEME");
         setSize (1000, 680);
+        setTheme (synth.theme);
         startTimerHz (30);
     }
     ~Editor() override { setLookAndFeel (nullptr); }
@@ -404,7 +471,16 @@ public:
             drawStatic (c);
         }
         g.drawImageAt (cache, 0, 0);
-        if (page == 0) paintSynth (g); else paintFx (g);
+        if (page == 0) paintSynth (g); else if (page == 1) paintFx (g); else if (page == 2) paintBeat (g);
+        else if (page == 3)
+        {
+            g.setColour (bone); g.setFont (txt (22));
+            g.drawText (synth.presetName, 748, 110, 230, 30, juce::Justification::centredLeft);
+            g.setFont (txt (16)); g.setColour (bone.withAlpha (.7f));
+            g.drawText ("presets: " + juce::String (numPresets), 748, 146, 230, 22, juce::Justification::centredLeft);
+            g.drawText ("random sounds made: " + juce::String (synth.usedSeeds.size()), 748, 170, 230, 22, juce::Justification::centredLeft);
+            g.drawText ("every random sound is unique", 748, 194, 230, 22, juce::Justification::centredLeft);
+        }
         g.setFont (txt (15)); g.setColour (bone);
         for (int i = 1; i < N; ++i)
             if (att[i] != nullptr && knobs[i].isVisible())
@@ -415,9 +491,20 @@ public:
         g.drawImage (bg, getLocalBounds().toFloat());
         g.setColour (coal); g.fillRect (0, 0, 1000, 64);
         g.setColour (blood); g.fillRect (0, 64, 1000, 2);
-        g.setFont (title (18)); g.drawText ("pelmenone", 10, 8, 140, 36, juce::Justification::left);
+        g.setFont (title (18)); g.drawText ("pelmenone", 8, 8, 126, 36, juce::Justification::left);
         g.setColour (bone); g.setFont (txt (18)); g.drawText ("v s t", 14, 42, 100, 18, juce::Justification::left);
 
+        if (page == 2)
+        {
+            panel (g, { 10, 74, 200, 456 }, "PATTERNS");  panel (g, { 218, 74, 490, 456 }, "VOLUME CURVE");
+            panel (g, { 716, 74, 274, 124 }, "SWITCHES"); panel (g, { 716, 206, 274, 324 }, "BLEND");
+            return;
+        }
+        if (page == 3)
+        {
+            panel (g, { 10, 74, 160, 456 }, "FOLDERS"); panel (g, { 178, 74, 548, 456 }, "PRESETS"); panel (g, { 734, 74, 256, 456 }, "INFO");
+            return;
+        }
         if (page == 1)
         {
             const char* n[] = { "CLIP", "FOLD", "CRUSH", "ALIEN RING", "WOBBLE", "STUTTER", "DELAY", "REVERB" };
@@ -484,6 +571,18 @@ public:
     void mouseDown (const juce::MouseEvent& e) override { mouseDrag (e); }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (page == 2)
+        {
+            const auto g = curveBox();
+            if (g.contains (e.position))
+            {
+                const int i = juce::jlimit (0, 15, (int) ((e.position.x - g.getX()) / g.getWidth() * 16));
+                synth.set (STEP + i, juce::jlimit (0.0f, 1.0f, (g.getBottom() - e.position.y) / g.getHeight()));
+            }
+            for (int k = 0; k < 10; ++k)
+                if (juce::Rectangle<float> (22, 108 + k * 40.0f, 176, 34).contains (e.position) && e.mouseWasClicked()) { for (int i = 0; i < 16; ++i) synth.set (STEP + i, patterns[k][i]); synth.set (BEATON, 1.0f); }
+            return;
+        }
         for (int d = 0; d < 2 && page == 0; ++d)
         {
             auto r = screen (d);
@@ -493,6 +592,47 @@ public:
         }
     }
 private:
+    static juce::Rectangle<float> curveBox() { return { 238, 112, 450, 370 }; }
+    int cat = -1;
+    void refreshList()
+    {
+        model.items.clear();
+        for (int i = 0; i < numPresets; ++i) if (cat < 0 || presets[i].cat == cat) model.items.push_back (i);
+        list.updateContent(); list.repaint();
+    }
+    void setTheme (int t)
+    {
+        synth.theme = t;
+        const juce::uint32 acc[] = { 0xffc4000f, 0xffd9d9d9, 0xffff2f9e }, arr[] = { 0xffc4000f, 0xff0b0708, 0xffff2f9e }, hd[] = { 0xffe4e0dc, 0xff0b0708, 0xffffffff };
+        blood = juce::Colour (acc[t]); arrowc = juce::Colour (arr[t]); hdrc = juce::Colour (hd[t]);
+        bg = t == 0 ? juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize)
+           : t == 1 ? juce::ImageCache::getFromMemory (BinaryData::bgbw_jpg, BinaryData::bgbw_jpgSize)
+                    : juce::ImageCache::getFromMemory (BinaryData::bgpink_jpg, BinaryData::bgpink_jpgSize);
+        show_ (page);
+    }
+    void paintBeat (juce::Graphics& g)
+    {
+        for (int k = 0; k < 10; ++k)
+        {
+            juce::Rectangle<float> r (22, 108 + k * 40.0f, 176, 34);
+            g.setColour (coal); g.fillRoundedRectangle (r, 4);
+            g.setColour (bone.withAlpha (.8f)); g.setFont (txt (17)); g.drawText (patNames[k], r.reduced (8, 0), juce::Justification::centredLeft);
+        }
+        const auto c = curveBox();
+        graph (g, c, blood, 1, [] (int) { return 0.0f; });
+        juce::Path p; p.startNewSubPath (c.getX(), c.getBottom());
+        for (int i = 0; i < 16; ++i)
+        {
+            const float x = c.getX() + (i + .5f) * c.getWidth() / 16, y = c.getBottom() - synth.get (STEP + i) * c.getHeight();
+            p.lineTo (c.getX() + i * c.getWidth() / 16, y); p.lineTo (c.getX() + (i + 1) * c.getWidth() / 16, y);
+            g.setColour (bone); g.fillEllipse (x - 5, y - 5, 10, 10);
+        }
+        p.lineTo (c.getRight(), c.getBottom()); p.closeSubPath();
+        g.setColour (blood.withAlpha (.35f)); g.fillPath (p);
+        g.setColour (bone); g.setFont (txt (14));
+        for (int i = 0; i < 16; ++i) g.drawText (juce::String (i + 1), (int) (c.getX() + i * c.getWidth() / 16), (int) c.getBottom() + 2, (int) (c.getWidth() / 16), 18, juce::Justification::centred);
+        g.drawText ("click a pattern or draw the curve. follows host tempo", 230, 502, 470, 22, juce::Justification::centred);
+    }
     static juce::Rectangle<float> screen (int d) { return d == 0 ? juce::Rectangle<float> (20, 106, 270, 114) : juce::Rectangle<float> (318, 106, 372, 114); }
     void put (int i, int x, int y)
     {
@@ -509,7 +649,7 @@ private:
         g.setColour (coal.withAlpha (.86f)); g.fillRoundedRectangle (r, 5);
         g.setColour (juce::Colour (0xff6a5c5e)); g.drawRoundedRectangle (r, 5, 1);
         g.setColour (blood); g.fillRect (r.getX() + 1, r.getY() + 1, r.getWidth() - 2, 24.0f);
-        g.setColour (bone); g.setFont (txt (18));
+        g.setColour (hdrc); g.setFont (txt (18));
         g.drawText (name, r.withHeight (26).reduced (9, 0), juce::Justification::centredLeft);
     }
     template <class F> static void graph (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col, int n, F f)
@@ -535,12 +675,18 @@ private:
         for (int i = 1; i < N; ++i)
         {
             const bool isFx = i == FOLD || i == CRUSH || i == CLIP || i == RING || i == WOB || i == WRATE || i == GATE || i == ECHO
-                           || i == REV || i == DRUNK || i >= EFB;
-            knobs[i].setVisible (att[i] != nullptr && isFx == (page == 1));
+                           || i == REV || i == DRUNK || (i >= EFB && i <= DSPEED);
+            knobs[i].setVisible (att[i] != nullptr && (isFx ? 1 : (i == BEATMIX || i == BEATSLEW) ? 2 : 0) == page);
         }
         eTime.setVisible (page == 1); eMode.setVisible (page == 1); gDiv.setVisible (page == 1);
-        tabSynth.setColour (juce::TextButton::buttonColourId, page == 0 ? blood : coal);
-        tabFx.setColour (juce::TextButton::buttonColourId, page == 1 ? blood : coal);
+        beatOn.setVisible (page == 2); beatDiv.setVisible (page == 2); list.setVisible (page == 3);
+        for (auto& b : catBtn) b.setVisible (page == 3);
+        mode.setVisible (page == 0); osc.setVisible (page == 0);
+        for (int k = 0; k < 6; ++k) catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal);
+        refreshList();
+        juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList };
+        for (int k = 0; k < 4; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
+        rnd.setColour (juce::TextButton::buttonColourId, blood); rnd.setColour (juce::TextButton::textColourOffId, hdrc);
         cache = {};
         repaint();
     }
@@ -555,6 +701,9 @@ private:
         eTime.setButtonText (times[(int) synth.get (DTIME)]);
         eMode.setButtonText (modes[(int) synth.get (EMODE)]);
         gDiv.setButtonText (divs[(int) synth.get (GDIV)]);
+        nameBtn.setButtonText (synth.presetName);
+        beatOn.setButtonText (synth.get (BEATON) > .5f ? "ON" : "OFF");
+        const char* bd[] = { "1/8", "1/16", "1/32" }; beatDiv.setButtonText (bd[(int) synth.get (BEATDIV)]);
         float sum = 0;
         for (int i = 0; i < N; ++i) sum = sum * 1.013f + synth.get (i) / hi[i];
         if (sum != last) { last = sum; if (synth.get (OSC2) != lastOsc) { lastOsc = synth.get (OSC2); cache = {}; } repaint(); }
@@ -563,8 +712,10 @@ private:
     SoftBoom& synth;
     Look look;
     juce::Image bg = juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize);
-    juce::ComboBox box;
-    juce::TextButton prev { "<" }, next { ">" }, mode, osc, tabSynth { "SYNTH" }, tabFx { "FX" }, eTime, eMode, gDiv;
+    PresetList model;
+    juce::ListBox list { "presets", &model };
+    juce::TextButton catBtn[6];
+    juce::TextButton prev { "<" }, next { ">" }, mode, osc, tabSynth { "MAIN" }, tabFx { "FX" }, tabBeat { "BEAT" }, tabList { "LIST" }, eTime, eMode, gDiv, nameBtn, rnd, themeBtn, beatOn, beatDiv;
     juce::Image cache;
     int page = 0;
     float last = -1, lastOsc = -1;
