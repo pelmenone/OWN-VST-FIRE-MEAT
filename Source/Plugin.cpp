@@ -12,6 +12,8 @@ static juce::String show (int i, float v)
     if (i == WRATE || i == DSPEED) return juce::String (v, 1) + " Hz";
     if (i == SEMI || i == PUN) return juce::String (juce::roundToInt (v)) + " st";
     if (i == DET) return juce::String (juce::roundToInt (v)) + " ct";
+    if (i == RES) return juce::String (v, 2);
+    if (i == LFORATE) return juce::String (v, 1) + " Hz";
     if (i == BEATSLEW) return juce::String (juce::roundToInt (v)) + " ms";
     if (i == SH1 || i == SH2) return juce::String (v, 1);
     return juce::String (juce::roundToInt (v * 100)) + "%";
@@ -67,7 +69,7 @@ public:
         for (int i = 0; i < N; ++i)
         {
             juce::NormalisableRange<float> r (lo[i], hi[i]);
-            if (i == MODE || i == OSC2 || i == SEMI || i == DTIME || i == EMODE || i == GDIV || i == BEATON || i == BEATDIV) r.interval = 1;
+            if (i == MODE || i == OSC2 || i == SEMI || i == DTIME || i == EMODE || i == GDIV || i == BEATON || i == BEATDIV || i == FTYPE || i == LFOSH || i == LFODEST || i == PLAY) r.interval = 1;
             if (i == CUT) r.setSkewForCentre (1500);
             l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID (ids[i], 1), names[i], r, defv[i],
                    juce::AudioParameterFloatAttributes().withStringFromValueFunction ([i] (float v, int) { return show (i, v); })));
@@ -88,6 +90,10 @@ public:
         }
         held.clear();
         reverb.setSampleRate (sr);
+        const juce::dsp::ProcessSpec spec { sr, (juce::uint32) block, 2 };
+        chorus.prepare (spec); chorus.setRate (.8f); chorus.setDepth (.4f); chorus.setCentreDelay (7.0f); chorus.setFeedback (.1f);
+        phaser.prepare (spec); phaser.setRate (.5f); phaser.setDepth (.7f); phaser.setCentreFrequency (900.0f); phaser.setFeedback (.3f);
+        limiter.prepare (spec); limiter.setThreshold (-3.0f); limiter.setRelease (80.0f);
         echo.setSize (2, (int) (sr * 4));
         echo.clear(); echoPos = 0;
     }
@@ -98,7 +104,14 @@ public:
         juce::ScopedNoDenormals noDenormals;
         buf.clear();
         for (int i = 0; i < N; ++i) p[i] = get (i);
-        for (auto& v : voices) v.env.setParameters ({ p[ATT], p[DEC], p[SUS], p[REL] });
+        for (auto& v : voices)
+        {
+            v.env.setParameters ({ p[ATT], p[DEC], p[SUS], p[REL] });
+            v.filter.setResonance (p[RES]);
+            v.filter.setType (p[FTYPE] < .5f ? juce::dsp::StateVariableTPTFilterType::lowpass
+                            : p[FTYPE] < 1.5f ? juce::dsp::StateVariableTPTFilterType::highpass
+                                              : juce::dsp::StateVariableTPTFilterType::bandpass);
+        }
 
         if (auto* head = getPlayHead())
             if (auto info = head->getPosition())
@@ -142,6 +155,14 @@ public:
             if (p[REV] > 0) reverb.processStereo (L, R, buf.getNumSamples());
         }
 
+        if (buf.getNumChannels() == 2)
+        {
+            juce::dsp::AudioBlock<float> blk (buf);
+            juce::dsp::ProcessContextReplacing<float> ctx (blk);
+            if (p[CHORUS] > 0) { chorus.setMix (p[CHORUS] * .5f); chorus.process (ctx); }
+            if (p[PHASER] > 0) { phaser.setMix (p[PHASER] * .6f); phaser.process (ctx); }
+            limiter.process (ctx);
+        }
         int w = scopePos.load();
         for (int s = 0; s < buf.getNumSamples(); ++s) { scope[w] = buf.getSample (0, s); w = (w + 1) & 2047; }
         scopePos = w;
@@ -149,7 +170,7 @@ public:
 
     void handle (const juce::MidiMessage& m)
     {
-        const bool bass = p[MODE] < .5f;
+        const bool bass = p[MODE] < .5f || p[PLAY] > .5f;
         const int key = m.getNoteNumber();
         if (m.isNoteOn())
         {
@@ -162,7 +183,7 @@ public:
             }
             held.addIfNotAlreadyThere (key);
             v->key = key; v->target = (float) key; v->vel = m.getFloatVelocity();
-            if (! legato || p[GLIDE] <= 0)
+            if (! legato || (p[GLIDE] <= 0 && p[PLAY] < 1.5f))
             {
                 v->note = (! bass && p[GLIDE] > 0) ? lastNote : (float) key;
                 v->time = 0;
@@ -201,30 +222,37 @@ public:
             wobPhase += tau * p[WRATE] / rate;
             gatePhase += bpm / 60 * (1 << (int) p[GDIV]) / rate; gatePhase -= std::floor (gatePhase);
             drunkPhase += tau * p[DSPEED] / rate;
+            lfoPh += p[LFORATE] / rate; lfoPh -= std::floor (lfoPh);
+            const float l = wave (lfoPh, p[LFOSH], 0.0f) * p[LFODEP]; const int ld = (int) p[LFODEST];
+            const float lfoCut = ld == 0 ? std::exp2 (l * 3) : 1.0f, lfoVol = ld == 2 ? 1 - p[LFODEP] * .5f + l * .5f : 1.0f;
+            const double lfoPitch = ld == 1 ? l * 2.0 : 0.0;
+            const float lw = ld == 3 ? l * .5f : 0.0f, w1 = juce::jlimit (0.0f, 1.0f, p[WP1] + lw), w2 = juce::jlimit (0.0f, 1.0f, p[WP2] + lw);
             const float cut = juce::jlimit (30.0f, (float) rate * .45f,
-                p[CUT] * std::pow (2.0f, p[WOB] * 3 * ((float) std::sin (wobPhase) - .6f)));
-            const double drunk = p[DRUNK] * 4 * (std::sin (drunkPhase) + .5 * std::sin (drunkPhase * 3.3));
+                p[CUT] * lfoCut * std::pow (2.0f, p[WOB] * 3 * ((float) std::sin (wobPhase) - .6f)));
+            const double drunk = lfoPitch + p[DRUNK] * 4 * (std::sin (drunkPhase) + .5 * std::sin (drunkPhase * 3.3));
             float mix = 0;
             for (auto& v : voices)
             {
                 if (! v.env.isActive()) continue;
+                const float e = v.env.getNextSample();
                 v.note += (v.target - v.note) * glide;
                 double n = v.note + drunk + p[PUN] * std::exp (-v.time / p[PTIME])
                          + p[VIB] * .3 * std::sin (v.lfo) * juce::jmin (1.0, v.time * 2);
                 const double dt = 440.0 * std::exp2 ((n - 69) / 12) / rate;
                 const double dt2 = dt / d * semi;
-                float x = p[LVL1] * .5f * (wave (v.p1, p[SH1], p[WP1]) + wave (v.p1 + dt * .5, p[SH1], p[WP1]));
-                if (two) x = .6f * (x + .5f * (wave (v.p2, p[SH2], p[WP2]) + wave (v.p2 + dt2 * .5, p[SH2], p[WP2])));
+                float x = p[LVL1] * .5f * (wave (v.p1, p[SH1], w1) + wave (v.p1 + dt * .5, p[SH1], w1));
+                if (two) x = .6f * (x + .5f * (wave (v.p2, p[SH2], w2) + wave (v.p2 + dt2 * .5, p[SH2], w2)));
                 v.p1 += dt * (two ? d : 1.0); v.p1 -= std::floor (v.p1);
                 v.p2 += dt2; v.p2 -= std::floor (v.p2);
                 x = std::tanh (x * drive) / std::tanh (drive);
                 x += p[NOISE] * (rng.nextFloat() * 2 - 1);
-                if (s == from || (s & 15) == 0) v.filter.setCutoffFrequency (cut);
+                if (s == from || (s & 15) == 0) v.filter.setCutoffFrequency (juce::jlimit (30.0f, (float) rate * .45f, cut * std::exp2 (p[FENV] * 4 * e)));
                 x = v.filter.processSample (0, x);
-                mix += x * (bass ? 1.0f : .45f) * v.env.getNextSample() * (.3f + .7f * v.vel);
+                mix += x * (bass ? 1.0f : .45f) * e * (.3f + .7f * v.vel);
                 v.lfo += tau * 5.2 / rate;
                 v.time += 1.0 / rate;
             }
+            mix *= lfoVol;
             if (p[FOLD] > 0)  mix = std::sin (mix * (1 + p[FOLD] * 7)) * (1 - p[FOLD] * .3f);
             ringPhase += tau * p[RFREQ] / rate;
             mix *= 1 - p[RING] + p[RING] * (float) std::sin (ringPhase);
@@ -276,7 +304,9 @@ public:
         v[ECHO] = ch (.5f) ? R (.1f, .5f) : 0.0f;  v[DTIME] = (float) r.nextInt (5);  v[EMODE] = (float) r.nextInt (3);  v[EFB] = R (.2f, .7f);
         v[REV] = bass || ! ch (.6f) ? 0.0f : R (.1f, .7f);            v[DRUNK] = ch (.2f) ? R (.1f, .7f) : 0.0f;
         v[CLIP] = R (0, bass ? .8f : .3f);                            v[NOISE] = ch (.1f) ? R (.05f, .3f) : 0.0f;
-        for (int k = 0; k < N; ++k) if (k < STEP) set (k, v[k]);
+        v[RES] = R (.6f, 2.5f); v[FENV] = ch (.3f) ? R (-.5f, .8f) : 0.0f; v[LFODEP] = ch (.3f) ? R (.1f, .6f) : 0.0f;
+        v[LFORATE] = L (.2f, 8); v[LFODEST] = (float) r.nextInt (4); v[LFOSH] = (float) r.nextInt (4); v[CHORUS] = ch (.3f) ? R (.1f, .6f) : 0.0f;
+        for (int k = 0; k < N; ++k) if (k < STEP || k >= RES) set (k, v[k]);
         presetName = "RANDOM " + juce::String (usedSeeds.size());
     }
 
@@ -288,7 +318,7 @@ public:
     void load (int i)
     {
         program = i; presetName = presets[i].name;
-        for (int k = 0; k < N; ++k) set (k, presetValue (i, k));
+        for (int k = 0; k < N; ++k) set (k, k < STEP + 16 ? presetValue (i, k) : defv[k]);
     }
     void getStateInformation (juce::MemoryBlock& d) override
     {
@@ -325,7 +355,8 @@ private:
     double bpm = 140, rate = 44100, wobPhase = 0, gatePhase = 0, drunkPhase = 0, ringPhase = 0;
     int next = 0, echoPos = 0, crushCount = 0;
     juce::Random rng;
-    double beatPos = 0;
+    double beatPos = 0, lfoPh = 0;
+    juce::dsp::Chorus<float> chorus; juce::dsp::Phaser<float> phaser; juce::dsp::Limiter<float> limiter;
     float beatGain = 1;
 };
 
@@ -355,7 +386,7 @@ struct Look : juce::LookAndFeel_V4
     }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return txt (20); }
     juce::Font getPopupMenuFont() override { return txt (18); }
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return txt (20); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return txt (17); }
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override
     {
         auto c = juce::Rectangle<int> (x, y, w, h).toFloat().getCentre();
@@ -402,7 +433,7 @@ public:
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
-        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &mode, &osc, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &themeBtn, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &mode, &osc, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &themeBtn, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
 
         put (SH1, 32, 228); put (WP1, 110, 228); put (LVL1, 188, 228);
         put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
@@ -429,8 +460,19 @@ public:
         eTime.setBounds ((int) card (6).getX() + 12, (int) card (6).getY() + 134, 70, 28);
         eMode.setBounds ((int) card (6).getX() + 88, (int) card (6).getY() + 134, 142, 28);
         gDiv.setBounds ((int) card (5).getX() + 60, (int) card (5).getY() + 134, 120, 28);
-        tabSynth.setBounds (138, 16, 64, 34); tabFx.setBounds (206, 16, 44, 34);
-        tabBeat.setBounds (254, 16, 58, 34);  tabList.setBounds (316, 16, 58, 34);
+        tabSynth.setBounds (132, 16, 54, 34); tabFx.setBounds (190, 16, 38, 34); tabMod.setBounds (232, 16, 46, 34);
+        tabBeat.setBounds (282, 16, 54, 34);  tabList.setBounds (340, 16, 54, 34);
+        tabMod.onClick = [this] { show_ (4); };
+        destBtn.onClick = [this] { cycle (LFODEST, 4); };  ftBtn.onClick = [this] { cycle (FTYPE, 3); };  playBtn.onClick = [this] { cycle (PLAY, 3); };
+        destBtn.setBounds (300, 240, 190, 32); ftBtn.setBounds (528, 240, 150, 32); playBtn.setBounds (30, 380, 200, 36);
+        put (LFOSH, 300, 122); put (LFORATE, 372, 122); put (LFODEP, 444, 122); put (RES, 528, 122); put (FENV, 620, 122);
+        put (CHORUS, 528, 374); put (PHASER, 620, 374);
+        const float sz[] = { .75f, 1.0f, 1.25f, 1.5f }; const char* szn[] = { "75%", "100%", "125%", "150%" };
+        for (int k = 0; k < 4; ++k)
+        {
+            sizeBtn[k].setButtonText (szn[k]); addAndMakeVisible (sizeBtn[k]); sizeBtn[k].setBounds (748 + k * 58, 262, 54, 30);
+            sizeBtn[k].onClick = [this, k, sz] { setScaleFactor (sz[k]); };
+        }
         tabSynth.onClick = [this] { show_ (0); }; tabFx.onClick = [this] { show_ (1); };
         tabBeat.onClick = [this] { show_ (2); };  tabList.onClick = [this] { show_ (3); };
         nameBtn.onClick = [this] { show_ (3); };
@@ -452,9 +494,9 @@ public:
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
         refreshList();
-        prev.setBounds (382, 16, 32, 34);  nameBtn.setBounds (418, 16, 210, 34);  next.setBounds (632, 16, 32, 34);
-        rnd.setBounds (672, 16, 98, 34);   themeBtn.setBounds (776, 16, 66, 34);
-        mode.setBounds (848, 16, 66, 34);  osc.setBounds (920, 16, 72, 34);
+        prev.setBounds (398, 16, 30, 34);  nameBtn.setBounds (432, 16, 194, 34);  next.setBounds (630, 16, 30, 34);
+        rnd.setBounds (664, 16, 92, 34);   themeBtn.setBounds (762, 16, 62, 34);
+        mode.setBounds (830, 16, 74, 34);  osc.setBounds (908, 16, 82, 34);
         rnd.setButtonText ("RANDOM"); themeBtn.setButtonText ("THEME");
         setSize (1000, 680);
         setTheme (synth.theme);
@@ -471,7 +513,7 @@ public:
             drawStatic (c);
         }
         g.drawImageAt (cache, 0, 0);
-        if (page == 0) paintSynth (g); else if (page == 1) paintFx (g); else if (page == 2) paintBeat (g);
+        if (page == 0) paintSynth (g); else if (page == 1) paintFx (g); else if (page == 2) paintBeat (g); else if (page == 4) paintMod (g);
         else if (page == 3)
         {
             g.setColour (bone); g.setFont (txt (22));
@@ -480,6 +522,7 @@ public:
             g.drawText ("presets: " + juce::String (numPresets), 748, 146, 230, 22, juce::Justification::centredLeft);
             g.drawText ("random sounds made: " + juce::String (synth.usedSeeds.size()), 748, 170, 230, 22, juce::Justification::centredLeft);
             g.drawText ("every random sound is unique", 748, 194, 230, 22, juce::Justification::centredLeft);
+            g.drawText ("window size", 748, 236, 230, 22, juce::Justification::centredLeft);
         }
         g.setFont (txt (15)); g.setColour (bone);
         for (int i = 1; i < N; ++i)
@@ -494,6 +537,12 @@ public:
         g.setFont (title (18)); g.drawText ("pelmenone", 8, 8, 126, 36, juce::Justification::left);
         g.setColour (bone); g.setFont (txt (18)); g.drawText ("v s t", 14, 42, 100, 18, juce::Justification::left);
 
+        if (page == 4)
+        {
+            panel (g, { 10, 74, 490, 252 }, "LFO"); panel (g, { 508, 74, 482, 252 }, "FILTER");
+            panel (g, { 10, 334, 490, 200 }, "PLAY"); panel (g, { 508, 334, 482, 200 }, "SPACE FX");
+            return;
+        }
         if (page == 2)
         {
             panel (g, { 10, 74, 200, 456 }, "PATTERNS");  panel (g, { 218, 74, 490, 456 }, "VOLUME CURVE");
@@ -610,6 +659,14 @@ private:
                     : juce::ImageCache::getFromMemory (BinaryData::bgpink_jpg, BinaryData::bgpink_jpgSize);
         show_ (page);
     }
+    void paintMod (juce::Graphics& g)
+    {
+        graph (g, { 22, 108, 262, 190 }, synth.get (LFODEP) > 0 ? blood : juce::Colours::grey, 200,
+               [&] (int i) { return wave (i / 100.0, synth.get (LFOSH), 0.0f); });
+        g.setColour (bone); g.setFont (txt (15));
+        g.drawText ("poly = chords, mono = one note, legato = glide without retrigger", 20, 424, 470, 40, juce::Justification::topLeft);
+        g.drawText ("filter env: the amp envelope opens or closes the cutoff", 520, 290, 460, 22, juce::Justification::topLeft);
+    }
     void paintBeat (juce::Graphics& g)
     {
         for (int k = 0; k < 10; ++k)
@@ -676,16 +733,18 @@ private:
         {
             const bool isFx = i == FOLD || i == CRUSH || i == CLIP || i == RING || i == WOB || i == WRATE || i == GATE || i == ECHO
                            || i == REV || i == DRUNK || (i >= EFB && i <= DSPEED);
-            knobs[i].setVisible (att[i] != nullptr && (isFx ? 1 : (i == BEATMIX || i == BEATSLEW) ? 2 : 0) == page);
+            knobs[i].setVisible (att[i] != nullptr && (isFx ? 1 : (i == BEATMIX || i == BEATSLEW) ? 2 : (i == RES || i == FENV || i == LFOSH || i == LFORATE || i == LFODEP || i == CHORUS || i == PHASER) ? 4 : 0) == page);
         }
         eTime.setVisible (page == 1); eMode.setVisible (page == 1); gDiv.setVisible (page == 1);
         beatOn.setVisible (page == 2); beatDiv.setVisible (page == 2); list.setVisible (page == 3);
         for (auto& b : catBtn) b.setVisible (page == 3);
+        for (auto& b : sizeBtn) b.setVisible (page == 3);
+        destBtn.setVisible (page == 4); ftBtn.setVisible (page == 4); playBtn.setVisible (page == 4);
         mode.setVisible (page == 0); osc.setVisible (page == 0);
         for (int k = 0; k < 6; ++k) catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal);
         refreshList();
-        juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList };
-        for (int k = 0; k < 4; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
+        juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList, &tabMod };
+        for (int k = 0; k < 5; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
         rnd.setColour (juce::TextButton::buttonColourId, blood); rnd.setColour (juce::TextButton::textColourOffId, hdrc);
         cache = {};
         repaint();
@@ -702,6 +761,10 @@ private:
         eMode.setButtonText (modes[(int) synth.get (EMODE)]);
         gDiv.setButtonText (divs[(int) synth.get (GDIV)]);
         nameBtn.setButtonText (synth.presetName);
+        const char* dests[] = { "TARGET: CUTOFF", "TARGET: PITCH", "TARGET: VOLUME", "TARGET: WARP" };
+        const char* fts[] = { "LOW-PASS", "HIGH-PASS", "BAND-PASS" }, *pls[] = { "POLY", "MONO", "LEGATO" };
+        destBtn.setButtonText (dests[(int) synth.get (LFODEST)]); ftBtn.setButtonText (fts[(int) synth.get (FTYPE)]);
+        playBtn.setButtonText (pls[(int) synth.get (PLAY)]);
         beatOn.setButtonText (synth.get (BEATON) > .5f ? "ON" : "OFF");
         const char* bd[] = { "1/8", "1/16", "1/32" }; beatDiv.setButtonText (bd[(int) synth.get (BEATDIV)]);
         float sum = 0;
@@ -714,7 +777,7 @@ private:
     juce::Image bg = juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize);
     PresetList model;
     juce::ListBox list { "presets", &model };
-    juce::TextButton catBtn[6];
+    juce::TextButton catBtn[6], sizeBtn[4], tabMod { "MOD" }, destBtn, ftBtn, playBtn;
     juce::TextButton prev { "<" }, next { ">" }, mode, osc, tabSynth { "MAIN" }, tabFx { "FX" }, tabBeat { "BEAT" }, tabList { "LIST" }, eTime, eMode, gDiv, nameBtn, rnd, themeBtn, beatOn, beatDiv;
     juce::Image cache;
     int page = 0;
