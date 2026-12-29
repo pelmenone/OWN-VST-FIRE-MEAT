@@ -32,10 +32,11 @@ static float wave (double ph, float shape, float warp)
     float t = (float) (ph - std::floor (ph));
     t = t < k ? .5f * t / k : .5f + .5f * (t - k) / (1 - k);
     auto one = [t] (int i) {
-        if (i == 0) return std::sin (juce::MathConstants<float>::twoPi * t);
+        const float sn = juce::dsp::FastMathApproximations::sin (juce::MathConstants<float>::twoPi * (t > .5f ? t - 1 : t));
+        if (i == 0) return sn;
         if (i == 1) return 1 - 4 * std::abs (std::fmod (t + .25f, 1.0f) - .5f);
         if (i == 2) return 2 * std::fmod (t + .5f, 1.0f) - 1;
-        return std::tanh (12 * std::sin (juce::MathConstants<float>::twoPi * t));
+        return 13 * sn / (1 + 12 * std::abs (sn));
     };
     const int i = juce::jmin ((int) shape, 2);
     const float f = shape - (float) i;
@@ -61,7 +62,8 @@ public:
     std::atomic<int> scopePos { 0 };
 
     SoftBoom() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)),
-                 state (*this, nullptr, "P", layout()) {}
+                 state (*this, nullptr, "P", layout()) { for (int i = 0; i < N; ++i) raw[i] = state.getRawParameterValue (ids[i]); }
+    std::atomic<float>* raw[N] = {};
 
     static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     {
@@ -76,7 +78,7 @@ public:
         }
         return l;
     }
-    float get (int i) const { return state.getRawParameterValue (ids[i])->load(); }
+    float get (int i) const { return raw[i]->load(); }
     void set (int i, float v) { auto* q = state.getParameter (ids[i]); q->setValueNotifyingHost (q->convertTo0to1 (v)); }
 
     void prepareToPlay (double sr, int block) override
@@ -213,7 +215,7 @@ public:
     {
         const bool bass = p[MODE] < .5f, two = p[OSC2] > .5f;
         const float glide = p[GLIDE] > 0 ? 1 - std::exp (-1.0f / (p[GLIDE] * .35f * (float) rate)) : 1.0f;
-        const float drive = 1 + p[DRV] * 9;
+        const float drive = 1 + p[DRV] * 9, norm = 1 / std::tanh (drive);
         const float slew = 1 - std::exp (-1.0f / (p[BEATSLEW] * .001f * (float) rate));
         const double tau = juce::MathConstants<double>::twoPi;
         const double d = std::exp2 (p[DET] / 1200.0), semi = std::exp2 (p[SEMI] / 12.0);
@@ -223,7 +225,7 @@ public:
             gatePhase += bpm / 60 * (1 << (int) p[GDIV]) / rate; gatePhase -= std::floor (gatePhase);
             drunkPhase += tau * p[DSPEED] / rate;
             lfoPh += p[LFORATE] / rate; lfoPh -= std::floor (lfoPh);
-            const float l = wave (lfoPh, p[LFOSH], 0.0f) * p[LFODEP]; const int ld = (int) p[LFODEST];
+            const float l = p[LFODEP] > 0 ? wave (lfoPh, p[LFOSH], 0.0f) * p[LFODEP] : 0.0f; const int ld = (int) p[LFODEST];
             const float lfoCut = ld == 0 ? std::exp2 (l * 3) : 1.0f, lfoVol = ld == 2 ? 1 - p[LFODEP] * .5f + l * .5f : 1.0f;
             const double lfoPitch = ld == 1 ? l * 2.0 : 0.0;
             const float lw = ld == 3 ? l * .5f : 0.0f, w1 = juce::jlimit (0.0f, 1.0f, p[WP1] + lw), w2 = juce::jlimit (0.0f, 1.0f, p[WP2] + lw);
@@ -244,7 +246,7 @@ public:
                 if (two) x = .6f * (x + .5f * (wave (v.p2, p[SH2], w2) + wave (v.p2 + dt2 * .5, p[SH2], w2)));
                 v.p1 += dt * (two ? d : 1.0); v.p1 -= std::floor (v.p1);
                 v.p2 += dt2; v.p2 -= std::floor (v.p2);
-                x = std::tanh (x * drive) / std::tanh (drive);
+                x = std::tanh (x * drive) * norm;
                 x += p[NOISE] * (rng.nextFloat() * 2 - 1);
                 if (s == from || (s & 15) == 0) v.filter.setCutoffFrequency (juce::jlimit (30.0f, (float) rate * .45f, cut * std::exp2 (p[FENV] * 4 * e)));
                 x = v.filter.processSample (0, x);
@@ -407,19 +409,27 @@ struct Look : juce::LookAndFeel_V4
 
 struct PresetList : juce::ListBoxModel
 {
-    std::vector<int> items; std::function<void (int)> pick; int* current = nullptr;
+    std::vector<int> items; std::function<void (int)> pick; juce::String* current = nullptr;
     int getNumRows() override { return (int) items.size(); }
     void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool sel) override
     {
         if (row >= (int) items.size()) return;
         const int i = items[(size_t) row];
-        if (sel || (current != nullptr && *current == i)) { g.setColour (blood.withAlpha (.8f)); g.fillRect (0, 0, w, h); }
+        juce::ignoreUnused (sel);
+        if (current != nullptr && *current == presets[i].name) { g.setColour (blood.withAlpha (.8f)); g.fillRect (0, 0, w, h); }
         g.setColour (bone); g.setFont (txt (19));
         g.drawText (presets[i].name, 12, 0, w - 90, h, juce::Justification::centredLeft);
         g.setColour (bone.withAlpha (.5f)); g.drawText (catNames[presets[i].cat], w - 80, 0, 70, h, juce::Justification::centredRight);
     }
     void listBoxItemClicked (int row, const juce::MouseEvent&) override { if (row < (int) items.size() && pick) pick (items[(size_t) row]); }
 };
+
+static juce::PropertiesFile::Options prefOptions()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "pelmenone vst"; o.folderName = "pelmenone"; o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support";
+    return o;
+}
 
 class Editor : public juce::AudioProcessorEditor, juce::Timer
 {
@@ -433,7 +443,7 @@ public:
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
-        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &mode, &osc, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &themeBtn, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &osc, &tabSet, &tgBtn, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
 
         put (SH1, 32, 228); put (WP1, 110, 228); put (LVL1, 188, 228);
         put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
@@ -470,8 +480,8 @@ public:
         const float sz[] = { .75f, 1.0f, 1.25f, 1.5f }; const char* szn[] = { "75%", "100%", "125%", "150%" };
         for (int k = 0; k < 4; ++k)
         {
-            sizeBtn[k].setButtonText (szn[k]); addAndMakeVisible (sizeBtn[k]); sizeBtn[k].setBounds (748 + k * 58, 262, 54, 30);
-            sizeBtn[k].onClick = [this, k, sz] { setScaleFactor (sz[k]); };
+            sizeBtn[k].setButtonText (szn[k]); addAndMakeVisible (sizeBtn[k]); sizeBtn[k].setBounds (22 + k * 75, 270, 68, 34);
+            sizeBtn[k].onClick = [this, k] { setSizeIndex (k); };
         }
         tabSynth.onClick = [this] { show_ (0); }; tabFx.onClick = [this] { show_ (1); };
         tabBeat.onClick = [this] { show_ (2); };  tabList.onClick = [this] { show_ (3); };
@@ -489,17 +499,27 @@ public:
             catBtn[k].onClick = [this, k] { cat = k - 1; refreshList(); show_ (3); };
         }
         model.pick = [this] (int i) { synth.load (i); list.repaint(); };
-        model.current = &synth.program;
+        model.current = &synth.presetName;
         list.setRowHeight (30); list.setBounds (180, 108, 540, 412);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
         refreshList();
-        prev.setBounds (398, 16, 30, 34);  nameBtn.setBounds (432, 16, 194, 34);  next.setBounds (630, 16, 30, 34);
-        rnd.setBounds (664, 16, 92, 34);   themeBtn.setBounds (762, 16, 62, 34);
-        mode.setBounds (830, 16, 74, 34);  osc.setBounds (908, 16, 82, 34);
+        prev.setBounds (398, 16, 30, 34);  nameBtn.setBounds (432, 16, 288, 34);  next.setBounds (724, 16, 30, 34);
+        rnd.setBounds (760, 16, 106, 34);  tabSet.setBounds (872, 16, 118, 34);    osc.setBounds (600, 76, 96, 22);
+        tabSet.onClick = [this] { show_ (5); };
+        tgBtn.setButtonText ("Telegram: @pelmenone"); tgBtn.setBounds (24, 484, 290, 32);
+        tgBtn.onClick = [] { juce::URL ("https://t.me/pelmenone").launchInDefaultBrowser(); };
+        const char* thn[] = { "RED", "B/W", "PINK" };
+        for (int k = 0; k < 3; ++k)
+        {
+            themeB[k].setButtonText (thn[k]); addAndMakeVisible (themeB[k]); themeB[k].setBounds (22 + k * 100, 122, 92, 36);
+            themeB[k].onClick = [this, k] { setTheme (k); };
+        }
+        scope.ed = this; scope.setOpaque (true); addChildComponent (scope); scope.setBounds (720, 368, 258, 152);
         rnd.setButtonText ("RANDOM"); themeBtn.setButtonText ("THEME");
         setSize (1000, 680);
-        setTheme (synth.theme);
+        setSizeIndex (prefs.getIntValue ("size", 1));
+        setTheme (prefs.getIntValue ("theme", 0));
         startTimerHz (30);
     }
     ~Editor() override { setLookAndFeel (nullptr); }
@@ -513,7 +533,7 @@ public:
             drawStatic (c);
         }
         g.drawImageAt (cache, 0, 0);
-        if (page == 0) paintSynth (g); else if (page == 1) paintFx (g); else if (page == 2) paintBeat (g); else if (page == 4) paintMod (g);
+        if (page == 0) paintSynth (g); else if (page == 1) paintFx (g); else if (page == 2) paintBeat (g); else if (page == 4) paintMod (g); else if (page == 5) paintSettings (g);
         else if (page == 3)
         {
             g.setColour (bone); g.setFont (txt (22));
@@ -522,7 +542,6 @@ public:
             g.drawText ("presets: " + juce::String (numPresets), 748, 146, 230, 22, juce::Justification::centredLeft);
             g.drawText ("random sounds made: " + juce::String (synth.usedSeeds.size()), 748, 170, 230, 22, juce::Justification::centredLeft);
             g.drawText ("every random sound is unique", 748, 194, 230, 22, juce::Justification::centredLeft);
-            g.drawText ("window size", 748, 236, 230, 22, juce::Justification::centredLeft);
         }
         g.setFont (txt (15)); g.setColour (bone);
         for (int i = 1; i < N; ++i)
@@ -537,6 +556,12 @@ public:
         g.setFont (title (18)); g.drawText ("pelmenone", 8, 8, 126, 36, juce::Justification::left);
         g.setColour (bone); g.setFont (txt (18)); g.drawText ("v s t", 14, 42, 100, 18, juce::Justification::left);
 
+        if (page == 5)
+        {
+            panel (g, { 10, 74, 320, 140 }, "THEME"); panel (g, { 10, 222, 320, 110 }, "WINDOW SIZE");
+            panel (g, { 10, 340, 320, 190 }, "ABOUT"); panel (g, { 338, 74, 652, 456 }, "PRESET INFO");
+            return;
+        }
         if (page == 4)
         {
             panel (g, { 10, 74, 490, 252 }, "LFO"); panel (g, { 508, 74, 482, 252 }, "FILTER");
@@ -578,10 +603,6 @@ public:
             graph (g, screen (d), d == 0 || two ? blood : juce::Colours::grey, 200, [&] (int i)
                    { return wave (i / 100.0, synth.get (d == 0 ? SH1 : SH2), synth.get (d == 0 ? WP1 : WP2)); });
 
-        int start = (synth.scopePos.load() + 2048 - 1200) & 2047;
-        for (int i = 0; i < 500; ++i, start = (start + 1) & 2047)
-            if (synth.scope[start] <= 0 && synth.scope[(start + 1) & 2047] > 0) break;
-        graph (g, { 720, 368, 258, 152 }, bone, 200, [&] (int i) { return synth.scope[(start + i * 3) & 2047]; });
 
         // график огибающей
         const float a = synth.get (ATT), d = synth.get (DEC), su = synth.get (SUS), r = synth.get (REL);
@@ -651,7 +672,8 @@ private:
     }
     void setTheme (int t)
     {
-        synth.theme = t;
+        t = juce::jlimit (0, 2, t);
+        synth.theme = t; prefs.setValue ("theme", t); prefs.saveIfNeeded();
         const juce::uint32 acc[] = { 0xffc4000f, 0xffd9d9d9, 0xffff2f9e }, arr[] = { 0xffc4000f, 0xff0b0708, 0xffff2f9e }, hd[] = { 0xffe4e0dc, 0xff0b0708, 0xffffffff };
         blood = juce::Colour (acc[t]); arrowc = juce::Colour (arr[t]); hdrc = juce::Colour (hd[t]);
         bg = t == 0 ? juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize)
@@ -666,6 +688,46 @@ private:
         g.setColour (bone); g.setFont (txt (15));
         g.drawText ("poly = chords, mono = one note, legato = glide without retrigger", 20, 424, 470, 40, juce::Justification::topLeft);
         g.drawText ("filter env: the amp envelope opens or closes the cutoff", 520, 290, 460, 22, juce::Justification::topLeft);
+    }
+    struct Scope : juce::Component
+    {
+        Editor* ed = nullptr;
+        void paint (juce::Graphics& g) override { ed->paintScope (g); }
+    };
+    void paintScope (juce::Graphics& g)
+    {
+        int start = (synth.scopePos.load() + 2048 - 1200) & 2047;
+        for (int i = 0; i < 500; ++i, start = (start + 1) & 2047)
+            if (synth.scope[start] <= 0 && synth.scope[(start + 1) & 2047] > 0) break;
+        graph (g, { 0, 0, 258, 152 }, bone, 130, [&] (int i) { return synth.scope[(start + i * 4) & 2047]; });
+    }
+    void setSizeIndex (int k)
+    {
+        const float sz[] = { .75f, 1.0f, 1.25f, 1.5f };
+        k = juce::jlimit (0, 3, k);
+        scale = sz[k]; setScaleFactor (scale); prefs.setValue ("size", k); prefs.saveIfNeeded();
+    }
+    void parentHierarchyChanged() override
+    {
+        if (auto* peer = getPeer()) peer->setCurrentRenderingEngine (0);   // программный рендер меньше лагает
+        setScaleFactor (scale);
+    }
+    void paintSettings (juce::Graphics& g)
+    {
+        g.setColour (bone); g.setFont (txt (17));
+        const juce::String about[] = { "pelmenone vst 4.0", "author: pelmenone", "presets: " + juce::String (numPresets) };
+        for (int k = 0; k < 3; ++k) g.drawText (about[k], 24, 378 + k * 28, 290, 24, juce::Justification::centredLeft);
+        g.setFont (txt (26)); g.drawText (synth.presetName, 356, 110, 610, 34, juce::Justification::centredLeft);
+        g.setFont (txt (18));
+        juce::StringArray on;
+        on.add (synth.get (MODE) < .5f ? "type: 808" : "type: synth");
+        on.add (synth.get (OSC2) > .5f ? "oscillators: 2" : "oscillators: 1");
+        for (int i : { ATT, DEC, SUS, REL, CUT }) on.add (juce::String (names[i]) + ": " + show (i, synth.get (i)));
+        for (int i : { DRV, PUN, GLIDE, DET, VIB, FOLD, CRUSH, RING, WOB, GATE, ECHO, REV, DRUNK, CLIP, NOISE, FENV, LFODEP, CHORUS, PHASER })
+            if (std::abs (synth.get (i)) > .001f) on.add (juce::String (names[i]) + ": " + show (i, synth.get (i)));
+        if (synth.get (BEATON) > .5f) on.add ("Beat curve: on");
+        for (int k = 0; k < on.size(); ++k)
+            g.drawText (on[k], 356 + (k / 14) * 310, 156 + (k % 14) * 26, 300, 24, juce::Justification::centredLeft);
     }
     void paintBeat (juce::Graphics& g)
     {
@@ -698,6 +760,7 @@ private:
         k.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         k.setPopupDisplayEnabled (true, true, this);
         addAndMakeVisible (k);
+        k.setBufferedToImage (true);
         att[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (synth.state, ids[i], k);
         k.setBounds (x, y, 68, 68);
     }
@@ -738,13 +801,15 @@ private:
         eTime.setVisible (page == 1); eMode.setVisible (page == 1); gDiv.setVisible (page == 1);
         beatOn.setVisible (page == 2); beatDiv.setVisible (page == 2); list.setVisible (page == 3);
         for (auto& b : catBtn) b.setVisible (page == 3);
-        for (auto& b : sizeBtn) b.setVisible (page == 3);
+        for (auto& b : sizeBtn) b.setVisible (page == 5);
+        for (auto& b : themeB) b.setVisible (page == 5);
+        tgBtn.setVisible (page == 5); scope.setVisible (page == 0);
         destBtn.setVisible (page == 4); ftBtn.setVisible (page == 4); playBtn.setVisible (page == 4);
         mode.setVisible (page == 0); osc.setVisible (page == 0);
         for (int k = 0; k < 6; ++k) catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal);
         refreshList();
-        juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList, &tabMod };
-        for (int k = 0; k < 5; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
+        juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList, &tabMod, &tabSet };
+        for (int k = 0; k < 6; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
         rnd.setColour (juce::TextButton::buttonColourId, blood); rnd.setColour (juce::TextButton::textColourOffId, hdrc);
         cache = {};
         repaint();
@@ -756,7 +821,7 @@ private:
         const char* modes[] = { "NORMAL", "PING-PONG", "ONE SHOT" };
         const char* divs[]  = { "1/4", "1/8", "1/16" };
         mode.setButtonText (synth.get (MODE) < .5f ? "808" : "LEAD");
-        osc.setButtonText (synth.get (OSC2) < .5f ? "1 OSC" : "2 OSC");
+        osc.setButtonText (synth.get (OSC2) < .5f ? "OSC 2: OFF" : "OSC 2: ON");
         eTime.setButtonText (times[(int) synth.get (DTIME)]);
         eMode.setButtonText (modes[(int) synth.get (EMODE)]);
         gDiv.setButtonText (divs[(int) synth.get (GDIV)]);
@@ -770,12 +835,22 @@ private:
         float sum = 0;
         for (int i = 0; i < N; ++i) sum = sum * 1.013f + synth.get (i) / hi[i];
         if (sum != last) { last = sum; if (synth.get (OSC2) != lastOsc) { lastOsc = synth.get (OSC2); cache = {}; } repaint(); }
-        else if (page == 0) repaint (720, 368, 258, 152);
+        else if (page == 0)
+        {
+            float peak = 0;
+            for (int i = 0; i < 2048; i += 16) peak = juce::jmax (peak, std::abs (synth.scope[i]));
+            if (peak > .001f || lastPeak > .001f) scope.repaint();   // в тишине не перерисовываем
+            lastPeak = peak;
+        }
     }
     SoftBoom& synth;
     Look look;
     juce::Image bg = juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize);
     PresetList model;
+    juce::PropertiesFile prefs { prefOptions() };
+    Scope scope;
+    juce::TextButton themeB[3], tgBtn, tabSet { "SETTINGS" };
+    float scale = 1, lastPeak = 0;
     juce::ListBox list { "presets", &model };
     juce::TextButton catBtn[6], sizeBtn[4], tabMod { "MOD" }, destBtn, ftBtn, playBtn;
     juce::TextButton prev { "<" }, next { ">" }, mode, osc, tabSynth { "MAIN" }, tabFx { "FX" }, tabBeat { "BEAT" }, tabList { "LIST" }, eTime, eMode, gDiv, nameBtn, rnd, themeBtn, beatOn, beatDiv;
