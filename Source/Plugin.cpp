@@ -447,7 +447,7 @@ struct PresetList : juce::ListBoxModel
         const int i = items[(size_t) row];
         juce::ignoreUnused (sel);
         if (current != nullptr && *current == presets[i].name) { g.setColour (blood.withAlpha (.8f)); g.fillRect (0, 0, w, h); }
-        g.setColour (bone); g.setFont (txt (19));
+        g.setColour (current != nullptr && *current == presets[i].name ? hdrc : bone); g.setFont (txt (19));
         g.drawText (presets[i].name, 12, 0, w - 90, h, juce::Justification::centredLeft);
         g.setColour (bone.withAlpha (.5f)); g.drawText (catNames[presets[i].cat], w - 80, 0, 70, h, juce::Justification::centredRight);
     }
@@ -457,46 +457,62 @@ struct PresetList : juce::ListBoxModel
 struct Game : juce::Component, private juce::Timer
 {
     juce::PropertiesFile* prefs = nullptr;
-    juce::Image face = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize).rescaled (96, 96);
+    juce::Image face = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize).rescaled (64, 64);
     struct Spike { float x, h; bool top, passed; };
     std::vector<Spike> spikes;
-    float y = 380, vy = 0, gap = 0, angle = 0;
-    int score = 0;
-    bool running = false, up = false, record = false;
+    float y = 100, vy = 0, gap = 0, angle = 0, road = 0;
+    int score = 0, level = 1;
+    bool running = false, up = false, dead = false, record = false;
 
-    int best() const { return prefs != nullptr ? prefs->getIntValue ("best", 0) : 0; }
-    float speed() const { return juce::jmin (16.0f, 7.0f + score * .15f); }
-    void mouseDown (const juce::MouseEvent&) override
+    juce::String key() const { return level == 1 ? "best" : "best" + juce::String (level); }
+    int best() const { return prefs != nullptr ? prefs->getIntValue (key(), 0) : 0; }
+    float speed() const
     {
-        if (! running)
-        {
-            spikes.clear(); score = 0; vy = 0; up = false; record = false; gap = 120;
-            y = getHeight() - 44.0f; running = true; startTimerHz (60);
-        }
-        else if (y <= 44.5f || y >= getHeight() - 44.5f) up = ! up;   // прыжок только с поверхности
+        const float from[] = { 5, 7, 9 }, step[] = { .06f, .12f, .2f }, top[] = { 9, 13, 17 };
+        return juce::jmin (top[level], from[level] + score * step[level]);
+    }
+    juce::Rectangle<float> button (int k) const { return { getWidth() - 372.0f + k * 120, getHeight() * .5f - 4, 110, 36 }; }
+    juce::Rectangle<float> again() const { return { getWidth() - 372.0f, getHeight() * .5f + 38, 350, 26 }; }
+    void start()
+    {
+        spikes.clear(); score = 0; vy = 0; up = dead = record = false; gap = 200;
+        y = getHeight() - 23.0f; running = true; startTimerHz (60);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (running) { if (y <= 23.5f || y >= getHeight() - 23.5f) up = ! up; return; }
+        for (int k = 0; k < 3; ++k) if (button (k).contains (e.position)) { level = k; start(); }
+        if (dead && again().contains (e.position)) start();
         repaint();
     }
     void timerCallback() override
     {
         if (! isShowing()) return;
         auto& r = juce::Random::getSystemRandom();
-        const float low = getHeight() - 44.0f;
-        vy += up ? -1.6f : 1.6f;
-        y = juce::jlimit (44.0f, low, y + vy);
-        if (y <= 44.0f || y >= low) vy = 0; else angle += .25f;
-        gap -= speed();
-        if (gap <= 0) { spikes.push_back ({ (float) getWidth() + 30, 60.0f + r.nextInt (90), r.nextBool(), false }); gap = speed() * 26 + 130 + r.nextInt (220); }
+        const float low = getHeight() - 23.0f, v = speed();
+        vy += up ? -1.1f : 1.1f;
+        y = juce::jlimit (23.0f, low, y + vy);
+        if (y <= 23.0f || y >= low) vy = 0;
+        angle += (up ? -v : v) / 13.0f;          // шарик катится
+        road = std::fmod (road + v, 40.0f);
+        gap -= v;
+        if (gap <= 0)
+        {
+            const int m[] = { 34, 28, 22 };
+            spikes.push_back ({ getWidth() + 20.0f, 30.0f + r.nextInt (22), r.nextBool(), false });
+            gap = v * m[level] + 100 + r.nextInt (m[level] * 8);
+        }
         for (auto& k : spikes)
         {
-            k.x -= speed();
-            if (! k.passed && k.x < 110) { k.passed = true; ++score; }
-            if (std::abs (k.x - 140) < 24 && (k.top ? y - 15 < 24 + k.h : y + 15 > getHeight() - 24 - k.h)) running = false;
+            k.x -= v;
+            if (! k.passed && k.x < 120) { k.passed = true; ++score; }
+            if (std::abs (k.x - 140) < 18 && (k.top ? y - 10 < 10 + k.h : y + 10 > getHeight() - 10 - k.h)) running = false;
         }
-        spikes.erase (std::remove_if (spikes.begin(), spikes.end(), [] (const Spike& k) { return k.x < -40; }), spikes.end());
+        spikes.erase (std::remove_if (spikes.begin(), spikes.end(), [] (const Spike& k) { return k.x < -30; }), spikes.end());
         if (! running)
         {
-            stopTimer();
-            if (prefs != nullptr && score > best()) { record = true; prefs->setValue ("best", score); prefs->saveIfNeeded(); }
+            stopTimer(); dead = true;
+            if (prefs != nullptr && score > best()) { record = true; prefs->setValue (key(), score); prefs->saveIfNeeded(); }
         }
         repaint();
     }
@@ -504,25 +520,37 @@ struct Game : juce::Component, private juce::Timer
     {
         const float w = (float) getWidth(), h = (float) getHeight();
         g.fillAll (juce::Colour (0xff070304));
-        g.setColour (blood); g.fillRect (0.0f, 0.0f, w, 24.0f); g.fillRect (0.0f, h - 24, w, 24.0f);
+        g.setColour (blood); g.fillRect (0.0f, 0.0f, w, 10.0f); g.fillRect (0.0f, h - 10, w, 10.0f);
+        g.setColour (juce::Colours::black.withAlpha (.5f));
+        for (float x = -road; x < w; x += 40) { g.fillRect (x, 3.0f, 14.0f, 4.0f); g.fillRect (x, h - 7, 14.0f, 4.0f); }
         for (auto& k : spikes)
         {
             juce::Path p;
-            const float base = k.top ? 24 : h - 24, tip = k.top ? 24 + k.h : h - 24 - k.h;
-            p.addTriangle (k.x - 22, base, k.x + 22, base, k.x, tip);
+            const float base = k.top ? 10 : h - 10, tip = k.top ? 10 + k.h : h - 10 - k.h;
+            p.addTriangle (k.x - 16, base, k.x + 16, base, k.x, tip);
             g.setColour (blood); g.fillPath (p);
         }
-        g.drawImageTransformed (face, juce::AffineTransform::scale (40.0f / face.getWidth()).translated (120, y - 20).rotated (angle, 140, y));
-        g.setColour (bone); g.setFont (txt (26));
-        g.drawText ("SCORE " + juce::String (score), 16, 34, 250, 30, juce::Justification::left);
-        g.drawText ("RECORD " + juce::String (best()), (int) w - 266, 34, 250, 30, juce::Justification::right);
+        g.drawImageTransformed (face, juce::AffineTransform::scale (26.0f / face.getWidth()).translated (127, y - 13).rotated (angle, 140, y));
+        g.setColour (bone); g.setFont (txt (17));
+        g.drawText ("SCORE " + juce::String (score) + "    RECORD " + juce::String (best()), 190, 14, 300, 20, juce::Justification::left);
         if (running) return;
-        const juce::String rank = score < 5 ? "fresh meat" : score < 15 ? "not bad" : score < 30 ? "sick" : score < 50 ? "demon" : "GOD OF PELMENI";
-        g.setFont (title (30)); g.setColour (blood);
-        g.drawText (record ? "NEW RECORD!" : "VERITY FLIP", getLocalBounds().withTrimmedBottom (90), juce::Justification::centred);
-        g.setColour (bone); g.setFont (txt (22));
-        g.drawText (score > 0 ? "your rank: " + rank : juce::String ("click to flip gravity, dodge the spikes"), getLocalBounds().withTrimmedTop (20), juce::Justification::centred);
-        g.drawText ("click to play", getLocalBounds().withTrimmedTop (90), juce::Justification::centred);
+        g.setColour (blood); g.setFont (title (19));
+        g.drawText ("VERITY FLIP", 190, 40, 360, 32, juce::Justification::left);
+        g.setColour (bone); g.setFont (txt (17));
+        g.drawText (record ? "new record!" : dead ? "you died" : "choose a mode, then click to flip", 190, 78, 360, 22, juce::Justification::left);
+        const char* n[] = { "EASY", "NORMAL", "HARD" };
+        for (int k = 0; k < 3; ++k)
+        {
+            auto b = button (k);
+            g.setColour (k == level ? blood : coal); g.fillRoundedRectangle (b, 6);
+            g.setColour (blood); g.drawRoundedRectangle (b, 6, 2);
+            g.setColour (k == level ? hdrc : bone); g.setFont (txt (19)); g.drawText (n[k], b, juce::Justification::centred);
+        }
+        if (dead)
+        {
+            g.setColour (blood); g.fillRoundedRectangle (again(), 6);
+            g.setColour (hdrc); g.drawText ("PLAY AGAIN", again(), juce::Justification::centred);
+        }
     }
 };
 
@@ -545,7 +573,7 @@ public:
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
-        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &osc, &tabSet, &tgBtn, &tabSynth, &tabFx, &saveBtn, &loadBtn, &gameBtn, &rnd, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &osc, &tabSet, &tgBtn, &tabSynth, &tabFx, &saveBtn, &loadBtn, &rnd, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
 
         put (SH1, 32, 228); put (WP1, 110, 228); put (LVL1, 188, 228);
         put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
@@ -611,8 +639,7 @@ public:
         tabSet.setBounds (892, 16, 100, 34);
         saveBtn.onClick = [this] { pickFile (true); };
         loadBtn.onClick = [this] { pickFile (false); };
-        gameBtn.setBounds (10, 542, 320, 44); gameBtn.onClick = [this] { show_ (6); };
-        game.prefs = &prefs; addChildComponent (game); game.setBounds (20, 104, 960, 430);    osc.setBounds (600, 76, 96, 22);
+        game.prefs = &prefs; addChildComponent (game); game.setBounds (10, 542, 980, 130);    osc.setBounds (600, 76, 96, 22);
         tabSet.onClick = [this] { show_ (5); };
         tgBtn.setButtonText ("Telegram: @pelmenone"); tgBtn.setBounds (24, 484, 290, 32);
         tgBtn.onClick = [] { juce::URL ("https://t.me/pelmenone").launchInDefaultBrowser(); };
@@ -664,13 +691,10 @@ public:
             juce::GlyphArrangement ga;
             ga.addLineOfText (title (30), "PELMENONE VST", 0, 0);
             juce::Path logo; ga.createPath (logo);
-            logo.applyTransform (logo.getTransformToScaleToFit (8, 12, 222, 34, false));
-            g.setColour (juce::Colour (0xffd0000f)); g.fillPath (logo);
-            const int dx[] = { 17, 46, 71, 102, 139, 168, 199, 219 }, dl[] = { 9, 15, 6, 12, 8, 16, 7, 11 };
-            for (int k = 0; k < 8; ++k) { g.fillRect ((float) dx[k], 44.0f, 2.0f, (float) dl[k]); g.fillEllipse (dx[k] - 1.0f, 42.0f + dl[k], 4.0f, 5.0f); }
+            logo.applyTransform (logo.getTransformToScaleToFit (14, 20, 200, 24, true));
+            g.setColour (blood); g.fillPath (logo);
         }
 
-        if (page == 6) { panel (g, { 10, 74, 980, 470 }, "VERITY FLIP"); return; }
         if (page == 5)
         {
             panel (g, { 10, 74, 320, 140 }, "THEME"); panel (g, { 10, 222, 320, 110 }, "WINDOW SIZE");
@@ -708,7 +732,6 @@ public:
         panel (g, { 10, 334, 390, 200 }, "ENVELOPE");
         panel (g, { 408, 334, 292, 200 }, "PITCH");
         panel (g, { 708, 334, 282, 200 }, "OUTPUT");
-        panel (g, { 10, 542, 980, 128 }, "FX RACK");
 
     }
     void paintSynth (juce::Graphics& g)
@@ -849,7 +872,7 @@ private:
     void paintSettings (juce::Graphics& g)
     {
         g.setColour (bone); g.setFont (txt (17));
-        const juce::String about[] = { "pelmenone vst 5.0", "author: pelmenone", "presets: " + juce::String (numPresets) };
+        const juce::String about[] = { "pelmenone vst 6.0", "author: pelmenone", "presets: " + juce::String (numPresets) };
         for (int k = 0; k < 3; ++k) g.drawText (about[k], 24, 378 + k * 28, 290, 24, juce::Justification::centredLeft);
         g.setFont (txt (26)); g.drawText (synth.presetName, 356, 110, 610, 34, juce::Justification::centredLeft);
         g.setFont (txt (18));
@@ -937,10 +960,10 @@ private:
         for (auto& b : sizeBtn) b.setVisible (page == 5);
         for (auto& b : themeB) b.setVisible (page == 5);
         tgBtn.setVisible (page == 5); scope.setVisible (page == 0);
-        gameBtn.setVisible (page == 5); game.setVisible (page == 6);
+        game.setVisible (page == 0);
         destBtn.setVisible (page == 4); ftBtn.setVisible (page == 4); playBtn.setVisible (page == 4);
         mode.setVisible (page == 0); osc.setVisible (page == 0);
-        for (int k = 0; k < 6; ++k) catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal);
+        for (int k = 0; k < 6; ++k) { catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal); catBtn[k].setColour (juce::TextButton::textColourOffId, k - 1 == cat ? hdrc : bone); }
         refreshList();
         juce::TextButton* tb[] = { &tabSynth, &tabFx, &tabBeat, &tabList, &tabMod, &tabSet };
         for (int k = 0; k < 6; ++k) { tb[k]->setColour (juce::TextButton::buttonColourId, page == k ? blood : coal); tb[k]->setColour (juce::TextButton::textColourOffId, page == k ? hdrc : bone); }
