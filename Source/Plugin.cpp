@@ -264,13 +264,6 @@ public:
                 mix = crushHold;
             }
             if (p[GATE] > 0 && gatePhase > .5) mix *= 1 - p[GATE];
-            if (p[BEATON] > .5f)
-            {
-                const int st = (int) std::floor (beatPos / (.5 / (1 << (int) p[BEATDIV]))) & 15;
-                beatGain += (1 - p[BEATMIX] * (1 - p[STEP + st]) - beatGain) * slew;
-                beatPos += bpm / 60 / rate;
-                mix *= beatGain;
-            }
             mix = std::tanh (mix);
             mix = juce::jlimit (-1.0f, 1.0f, mix * (1 + p[CLIP] * 12)) * (1 - p[CLIP] * .25f) * p[VOL] * .5f;
             for (int c = 0; c < buf.getNumChannels(); ++c) buf.setSample (c, s, mix);
@@ -310,6 +303,21 @@ public:
         v[LFORATE] = L (.2f, 8); v[LFODEST] = (float) r.nextInt (4); v[LFOSH] = (float) r.nextInt (4); v[CHORUS] = ch (.3f) ? R (.1f, .6f) : 0.0f;
         for (int k = 0; k < N; ++k) if (k < STEP || k >= RES) set (k, v[k]);
         presetName = "RANDOM " + juce::String (usedSeeds.size());
+    }
+
+    void savePreset (const juce::File& f)
+    {
+        if (auto xml = state.copyState().createXml())
+            if (xml->writeTo (f)) presetName = f.getFileNameWithoutExtension();
+    }
+    void loadPreset (const juce::File& f)
+    {
+        if (auto xml = juce::parseXML (f))
+            if (xml->hasTagName (state.state.getType()))
+            {
+                state.replaceState (juce::ValueTree::fromXml (*xml));
+                presetName = f.getFileNameWithoutExtension();
+            }
     }
 
     int getNumPrograms() override { return numPresets; }
@@ -372,6 +380,21 @@ struct Fonts
 static juce::Font txt (float h)   { juce::SharedResourcePointer<Fonts> f; return juce::Font (juce::FontOptions (f->main).withHeight (h)); }
 static juce::Font title (float h) { juce::SharedResourcePointer<Fonts> f; return juce::Font (juce::FontOptions (f->title).withHeight (h)); }
 
+struct Knob : juce::Slider, private juce::Timer
+{
+    float shown = -1, speed = 0;
+    void valueChanged() override { startTimerHz (60); }
+    void timerCallback() override
+    {
+        const float target = (float) valueToProportionOfLength (getValue());
+        if (shown < 0) shown = target;
+        speed = speed * .65f + (target - shown) * .2f;   // пружинка: догоняет и чуть покачивается
+        shown += speed;
+        if (std::abs (speed) < .0015f && std::abs (target - shown) < .0015f) { shown = target; speed = 0; stopTimer(); }
+        repaint();
+    }
+};
+
 struct Look : juce::LookAndFeel_V4
 {
     juce::Image verity = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize).rescaled (128, 128, juce::Graphics::highResamplingQuality);
@@ -389,10 +412,17 @@ struct Look : juce::LookAndFeel_V4
     juce::Font getComboBoxFont (juce::ComboBox&) override { return txt (20); }
     juce::Font getPopupMenuFont() override { return txt (18); }
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return txt (17); }
-    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& sl) override
     {
+        float bounce = 0;
+        if (auto* k = dynamic_cast<Knob*> (&sl))
+        {
+            if (k->shown < 0) k->shown = pos;
+            pos = juce::jlimit (-.04f, 1.04f, k->shown);
+            bounce = juce::jmin (.12f, std::abs (k->speed) * 1.6f);
+        }
         auto c = juce::Rectangle<int> (x, y, w, h).toFloat().getCentre();
-        const float r = juce::jmin (w, h) * .5f - 2, a = a0 + pos * (a1 - a0), s = (r - 6) * 2;
+        const float r = juce::jmin (w, h) * .5f - 2, a = a0 + pos * (a1 - a0), s = (r - 6) * 2 * (1 + bounce);
         juce::Path back, arc;
         back.addCentredArc (c.x, c.y, r - 2, r - 2, 0, a0, a1, true);
         arc.addCentredArc (c.x, c.y, r - 2, r - 2, 0, a0, a, true);
@@ -424,6 +454,78 @@ struct PresetList : juce::ListBoxModel
     void listBoxItemClicked (int row, const juce::MouseEvent&) override { if (row < (int) items.size() && pick) pick (items[(size_t) row]); }
 };
 
+struct Game : juce::Component, private juce::Timer
+{
+    juce::PropertiesFile* prefs = nullptr;
+    juce::Image face = juce::ImageCache::getFromMemory (BinaryData::smile_png, BinaryData::smile_pngSize).rescaled (96, 96);
+    struct Spike { float x, h; bool top, passed; };
+    std::vector<Spike> spikes;
+    float y = 380, vy = 0, gap = 0, angle = 0;
+    int score = 0;
+    bool running = false, up = false, record = false;
+
+    int best() const { return prefs != nullptr ? prefs->getIntValue ("best", 0) : 0; }
+    float speed() const { return juce::jmin (16.0f, 7.0f + score * .15f); }
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        if (! running)
+        {
+            spikes.clear(); score = 0; vy = 0; up = false; record = false; gap = 120;
+            y = getHeight() - 44.0f; running = true; startTimerHz (60);
+        }
+        else if (y <= 44.5f || y >= getHeight() - 44.5f) up = ! up;   // прыжок только с поверхности
+        repaint();
+    }
+    void timerCallback() override
+    {
+        if (! isShowing()) return;
+        auto& r = juce::Random::getSystemRandom();
+        const float low = getHeight() - 44.0f;
+        vy += up ? -1.6f : 1.6f;
+        y = juce::jlimit (44.0f, low, y + vy);
+        if (y <= 44.0f || y >= low) vy = 0; else angle += .25f;
+        gap -= speed();
+        if (gap <= 0) { spikes.push_back ({ (float) getWidth() + 30, 60.0f + r.nextInt (90), r.nextBool(), false }); gap = speed() * 26 + 130 + r.nextInt (220); }
+        for (auto& k : spikes)
+        {
+            k.x -= speed();
+            if (! k.passed && k.x < 110) { k.passed = true; ++score; }
+            if (std::abs (k.x - 140) < 24 && (k.top ? y - 15 < 24 + k.h : y + 15 > getHeight() - 24 - k.h)) running = false;
+        }
+        spikes.erase (std::remove_if (spikes.begin(), spikes.end(), [] (const Spike& k) { return k.x < -40; }), spikes.end());
+        if (! running)
+        {
+            stopTimer();
+            if (prefs != nullptr && score > best()) { record = true; prefs->setValue ("best", score); prefs->saveIfNeeded(); }
+        }
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const float w = (float) getWidth(), h = (float) getHeight();
+        g.fillAll (juce::Colour (0xff070304));
+        g.setColour (blood); g.fillRect (0.0f, 0.0f, w, 24.0f); g.fillRect (0.0f, h - 24, w, 24.0f);
+        for (auto& k : spikes)
+        {
+            juce::Path p;
+            const float base = k.top ? 24 : h - 24, tip = k.top ? 24 + k.h : h - 24 - k.h;
+            p.addTriangle (k.x - 22, base, k.x + 22, base, k.x, tip);
+            g.setColour (blood); g.fillPath (p);
+        }
+        g.drawImageTransformed (face, juce::AffineTransform::scale (40.0f / face.getWidth()).translated (120, y - 20).rotated (angle, 140, y));
+        g.setColour (bone); g.setFont (txt (26));
+        g.drawText ("SCORE " + juce::String (score), 16, 34, 250, 30, juce::Justification::left);
+        g.drawText ("RECORD " + juce::String (best()), (int) w - 266, 34, 250, 30, juce::Justification::right);
+        if (running) return;
+        const juce::String rank = score < 5 ? "fresh meat" : score < 15 ? "not bad" : score < 30 ? "sick" : score < 50 ? "demon" : "GOD OF PELMENI";
+        g.setFont (title (30)); g.setColour (blood);
+        g.drawText (record ? "NEW RECORD!" : "VERITY FLIP", getLocalBounds().withTrimmedBottom (90), juce::Justification::centred);
+        g.setColour (bone); g.setFont (txt (22));
+        g.drawText (score > 0 ? "your rank: " + rank : juce::String ("click to flip gravity, dodge the spikes"), getLocalBounds().withTrimmedTop (20), juce::Justification::centred);
+        g.drawText ("click to play", getLocalBounds().withTrimmedTop (90), juce::Justification::centred);
+    }
+};
+
 static juce::PropertiesFile::Options prefOptions()
 {
     juce::PropertiesFile::Options o;
@@ -443,7 +545,7 @@ public:
         next.onClick = [step] { step (1); };
         mode.onClick = [this] { synth.set (MODE, synth.get (MODE) < .5f ? 1.0f : 0.0f); };
         osc.onClick  = [this] { synth.set (OSC2, synth.get (OSC2) < .5f ? 1.0f : 0.0f); };
-        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &osc, &tabSet, &tgBtn, &tabSynth, &tabFx, &tabBeat, &tabList, &rnd, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &nameBtn, &prev, &next, &osc, &tabSet, &tgBtn, &tabSynth, &tabFx, &saveBtn, &loadBtn, &gameBtn, &rnd, &eTime, &eMode, &gDiv, &beatOn, &beatDiv, &list, &tabMod, &destBtn, &ftBtn, &playBtn }) addAndMakeVisible (c);
 
         put (SH1, 32, 228); put (WP1, 110, 228); put (LVL1, 188, 228);
         put (SH2, 322, 228); put (WP2, 416, 228); put (SEMI, 510, 228); put (DET, 604, 228);
@@ -470,7 +572,7 @@ public:
         eTime.setBounds ((int) card (6).getX() + 12, (int) card (6).getY() + 134, 70, 28);
         eMode.setBounds ((int) card (6).getX() + 88, (int) card (6).getY() + 134, 142, 28);
         gDiv.setBounds ((int) card (5).getX() + 60, (int) card (5).getY() + 134, 120, 28);
-        tabSynth.setBounds (132, 16, 54, 34); tabFx.setBounds (190, 16, 38, 34); tabMod.setBounds (232, 16, 46, 34);
+        tabSynth.setBounds (236, 16, 56, 34); tabFx.setBounds (296, 16, 38, 34); tabMod.setBounds (338, 16, 52, 34);
         tabBeat.setBounds (282, 16, 54, 34);  tabList.setBounds (340, 16, 54, 34);
         tabMod.onClick = [this] { show_ (4); };
         destBtn.onClick = [this] { cycle (LFODEST, 4); };  ftBtn.onClick = [this] { cycle (FTYPE, 3); };  playBtn.onClick = [this] { cycle (PLAY, 3); };
@@ -504,8 +606,13 @@ public:
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
         refreshList();
-        prev.setBounds (398, 16, 30, 34);  nameBtn.setBounds (432, 16, 288, 34);  next.setBounds (724, 16, 30, 34);
-        rnd.setBounds (760, 16, 106, 34);  tabSet.setBounds (872, 16, 118, 34);    osc.setBounds (600, 76, 96, 22);
+        prev.setBounds (398, 16, 30, 34);  nameBtn.setBounds (432, 16, 206, 34);  next.setBounds (642, 16, 30, 34);
+        rnd.setBounds (676, 16, 88, 34);   saveBtn.setBounds (768, 16, 58, 34);   loadBtn.setBounds (830, 16, 58, 34);
+        tabSet.setBounds (892, 16, 100, 34);
+        saveBtn.onClick = [this] { pickFile (true); };
+        loadBtn.onClick = [this] { pickFile (false); };
+        gameBtn.setBounds (10, 542, 320, 44); gameBtn.onClick = [this] { show_ (6); };
+        game.prefs = &prefs; addChildComponent (game); game.setBounds (20, 104, 960, 430);    osc.setBounds (600, 76, 96, 22);
         tabSet.onClick = [this] { show_ (5); };
         tgBtn.setButtonText ("Telegram: @pelmenone"); tgBtn.setBounds (24, 484, 290, 32);
         tgBtn.onClick = [] { juce::URL ("https://t.me/pelmenone").launchInDefaultBrowser(); };
@@ -553,9 +660,17 @@ public:
         g.drawImage (bg, getLocalBounds().toFloat());
         g.setColour (coal); g.fillRect (0, 0, 1000, 64);
         g.setColour (blood); g.fillRect (0, 64, 1000, 2);
-        g.setFont (title (18)); g.drawText ("pelmenone", 8, 8, 126, 36, juce::Justification::left);
-        g.setColour (bone); g.setFont (txt (18)); g.drawText ("v s t", 14, 42, 100, 18, juce::Justification::left);
+        {   // логотип в одну строку, красный, с подтёками
+            juce::GlyphArrangement ga;
+            ga.addLineOfText (title (30), "PELMENONE VST", 0, 0);
+            juce::Path logo; ga.createPath (logo);
+            logo.applyTransform (logo.getTransformToScaleToFit (8, 12, 222, 34, false));
+            g.setColour (juce::Colour (0xffd0000f)); g.fillPath (logo);
+            const int dx[] = { 17, 46, 71, 102, 139, 168, 199, 219 }, dl[] = { 9, 15, 6, 12, 8, 16, 7, 11 };
+            for (int k = 0; k < 8; ++k) { g.fillRect ((float) dx[k], 44.0f, 2.0f, (float) dl[k]); g.fillEllipse (dx[k] - 1.0f, 42.0f + dl[k], 4.0f, 5.0f); }
+        }
 
+        if (page == 6) { panel (g, { 10, 74, 980, 470 }, "VERITY FLIP"); return; }
         if (page == 5)
         {
             panel (g, { 10, 74, 320, 140 }, "THEME"); panel (g, { 10, 222, 320, 110 }, "WINDOW SIZE");
@@ -679,7 +794,26 @@ private:
         bg = t == 0 ? juce::ImageCache::getFromMemory (BinaryData::bg_jpg, BinaryData::bg_jpgSize)
            : t == 1 ? juce::ImageCache::getFromMemory (BinaryData::bgbw_jpg, BinaryData::bgbw_jpgSize)
                     : juce::ImageCache::getFromMemory (BinaryData::bgpink_jpg, BinaryData::bgpink_jpgSize);
+        look.setColour (juce::ComboBox::outlineColourId, blood);   // обводка кнопок вслед за темой
+        look.setColour (juce::PopupMenu::highlightedBackgroundColourId, blood);
+        sendLookAndFeelChange();
+        for (auto& k : knobs) k.repaint();
         show_ (page);
+    }
+    void pickFile (bool saving)
+    {
+        const auto desk = juce::File::getSpecialLocation (juce::File::userDesktopDirectory);
+        chooser = std::make_unique<juce::FileChooser> (saving ? "Save preset" : "Load preset",
+                      saving ? desk.getChildFile ("my preset.pelmenone") : desk, "*.pelmenone");
+        const int flags = juce::FileBrowserComponent::canSelectFiles
+                        | (saving ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting
+                                  : juce::FileBrowserComponent::openMode);
+        chooser->launchAsync (flags, [this, saving] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f == juce::File()) return;
+            if (saving) synth.savePreset (f.withFileExtension ("pelmenone")); else synth.loadPreset (f);
+        });
     }
     void paintMod (juce::Graphics& g)
     {
@@ -715,7 +849,7 @@ private:
     void paintSettings (juce::Graphics& g)
     {
         g.setColour (bone); g.setFont (txt (17));
-        const juce::String about[] = { "pelmenone vst 4.0", "author: pelmenone", "presets: " + juce::String (numPresets) };
+        const juce::String about[] = { "pelmenone vst 5.0", "author: pelmenone", "presets: " + juce::String (numPresets) };
         for (int k = 0; k < 3; ++k) g.drawText (about[k], 24, 378 + k * 28, 290, 24, juce::Justification::centredLeft);
         g.setFont (txt (26)); g.drawText (synth.presetName, 356, 110, 610, 34, juce::Justification::centredLeft);
         g.setFont (txt (18));
@@ -725,7 +859,6 @@ private:
         for (int i : { ATT, DEC, SUS, REL, CUT }) on.add (juce::String (names[i]) + ": " + show (i, synth.get (i)));
         for (int i : { DRV, PUN, GLIDE, DET, VIB, FOLD, CRUSH, RING, WOB, GATE, ECHO, REV, DRUNK, CLIP, NOISE, FENV, LFODEP, CHORUS, PHASER })
             if (std::abs (synth.get (i)) > .001f) on.add (juce::String (names[i]) + ": " + show (i, synth.get (i)));
-        if (synth.get (BEATON) > .5f) on.add ("Beat curve: on");
         for (int k = 0; k < on.size(); ++k)
             g.drawText (on[k], 356 + (k / 14) * 310, 156 + (k % 14) * 26, 300, 24, juce::Justification::centredLeft);
     }
@@ -804,6 +937,7 @@ private:
         for (auto& b : sizeBtn) b.setVisible (page == 5);
         for (auto& b : themeB) b.setVisible (page == 5);
         tgBtn.setVisible (page == 5); scope.setVisible (page == 0);
+        gameBtn.setVisible (page == 5); game.setVisible (page == 6);
         destBtn.setVisible (page == 4); ftBtn.setVisible (page == 4); playBtn.setVisible (page == 4);
         mode.setVisible (page == 0); osc.setVisible (page == 0);
         for (int k = 0; k < 6; ++k) catBtn[k].setColour (juce::TextButton::buttonColourId, k - 1 == cat ? blood : coal);
@@ -849,7 +983,9 @@ private:
     PresetList model;
     juce::PropertiesFile prefs { prefOptions() };
     Scope scope;
-    juce::TextButton themeB[3], tgBtn, tabSet { "SETTINGS" };
+    juce::TextButton themeB[3], tgBtn, tabSet { "SETTINGS" }, saveBtn { "SAVE" }, loadBtn { "LOAD" }, gameBtn { "PLAY MINI GAME" };
+    Game game;
+    std::unique_ptr<juce::FileChooser> chooser;
     float scale = 1, lastPeak = 0;
     juce::ListBox list { "presets", &model };
     juce::TextButton catBtn[6], sizeBtn[4], tabMod { "MOD" }, destBtn, ftBtn, playBtn;
@@ -857,7 +993,7 @@ private:
     juce::Image cache;
     int page = 0;
     float last = -1, lastOsc = -1;
-    juce::Slider knobs[N];
+    Knob knobs[N];
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att[N];
 };
 
